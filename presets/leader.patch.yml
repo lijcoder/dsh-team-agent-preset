@@ -10,6 +10,29 @@
         description: 团队负责人：只做需求路由、任务调度与汇报，不直接编码。
         order: 10
         plugins:
+          # Leader's own native tool root: only listed tools are declared and callable.
+          # Filters host-injected tools (cua_run_code, terminal_*, non-leader timeline, etc.).
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow:
+                - read
+                - glob
+                - grep
+                - ask_user_question
+                - subagent
+                - list_agents
+                - send_message
+                - wait_agent
+                - team_task_create
+                - team_task_get
+                - team_task_list
+                - team_task_update
+                - timeline_tree
+                - timeline_tasks
+                - timeline_pull
+                - timeline_read
+                - timeline_reply
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:

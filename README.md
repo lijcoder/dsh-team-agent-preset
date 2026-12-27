@@ -31,6 +31,7 @@ dsh-team-agent-preset/
 
 - **人设**：唯一用户接口；只做需求澄清、任务拆分、派活、汇总与汇报；不编码、不评审、不改文件。
 - **只读工具**：`tool-fs`（`write`/`edit`/`applyPatch` 全关）、`tool-fs-search`；**没有 bash**。
+- **工具白名单**：preset 内挂载 `tool-registry-native`，`allow` 仅包含读（`read`/`glob`/`grep`）、提问（`ask_user_question`）、子 agent 调度（`subagent`/`list_agents`/`send_message`/`wait_agent`）、共享任务板（`team_task_*`）和时间线（`timeline_*`）；宿主注入的 `cua_run_code`、`terminal_*` 及其他未列工具会被过滤（与内置 chat preset 相同机制）。
 - **提问**：`ask_user_question`，用于需求澄清和两个门禁（方案确认、验收）。
 - **子 agent 调度**：`subagent`（`provider: spawn`，`agentPreset: standard`，`allowedAgentPresets: [standard]`）、`list_agents` / `send_message` / `wait_agent`。
 - **没有挂载任何 skill**：不含 `skill-filesystem` 和 `tool-skill`。
