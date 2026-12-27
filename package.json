@@ -1,5 +1,5 @@
 {
-  "name": "@local/dsh-team-agent-preset",
+  "name": "@lijcoder/dsh-team-agent-preset",
   "version": "0.0.1-alpha.1",
   "private": true,
   "type": "module",

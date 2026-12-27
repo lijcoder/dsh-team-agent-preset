@@ -18,7 +18,7 @@
                   const fs = process.getBuiltinModule('node:fs');
                   const path = process.getBuiltinModule('node:path');
                   const req = process.getBuiltinModule('node:module').createRequire(baseUrl);
-                  const promptPath = path.join(path.dirname(req.resolve('@local/dsh-team-agent-preset/package.json')), 'prompts', 'leader.md');
+                  const promptPath = path.join(path.dirname(req.resolve('@lijcoder/dsh-team-agent-preset/package.json')), 'prompts', 'leader.md');
                   return fs.readFileSync(promptPath, 'utf8');
                 })()
           - id: agent-instructions
