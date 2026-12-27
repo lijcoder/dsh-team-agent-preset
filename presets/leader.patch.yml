@@ -23,7 +23,6 @@
                 - subagent
                 - list_agents
                 - send_message
-                - wait_agent
                 - team_task_create
                 - team_task_get
                 - team_task_list
