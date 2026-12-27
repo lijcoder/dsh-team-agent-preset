@@ -51,6 +51,8 @@
               applyPatch: false
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           # list_agents / send_message / wait_agent (interrupt stays disabled).
