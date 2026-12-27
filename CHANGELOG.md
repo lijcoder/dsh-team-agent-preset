@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.0
+## v0.0.1-alpha.1
 
 - 新增 `leader` preset（`presets/leader.patch.yml`）：纯路由型团队负责人，唯一用户接口，不写代码、不评审、不改文件。
 - 工具：只读 `tool-fs`（write/edit/applyPatch 关闭）、`tool-fs-search`、`ask_user_question`、`tool-subagent-control`、`tool-subagent`；无 bash，无 skill。
