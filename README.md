@@ -35,7 +35,7 @@ dsh-team-agent-preset/
 - **子 agent 调度**：`subagent`（`provider: spawn`，`agentPreset: standard`，`allowedAgentPresets: [standard]`）、`list_agents` / `send_message` / `wait_agent`。
 - **没有挂载任何 skill**：不含 `skill-filesystem` 和 `tool-skill`。
 - **工作规则**：两个人工门禁、任务板 DAG 调度、8 个并行子 agent 的波次派活、写范围错开、上下文包与交付快照、验收问题通道（BUG-n / FIX-n）、失败重试上限、汇报格式。
-- 提示词存放在 `prompts/leader.md`，`presets/leader.patch.yml` 里通过 `!!js` 在加载时读取：**只从已安装包中解析**（`createRequire(baseUrl).resolve('@local/dsh-agent-preset/package.json')` 所在包的 `prompts/leader.md`），不读取源码目录；因此发布/安装时 `prompts/leader.md` 必须随包一起分发。如果更改包名，需同步修改表达式中的包名。
+- 提示词存放在 `prompts/leader.md`，`presets/leader.patch.yml` 里通过 `!!js` 在加载时读取：**只从已安装包中解析**（`createRequire(baseUrl).resolve('@local/dsh-team-agent-preset/package.json')` 所在包的 `prompts/leader.md`），不读取源码目录；因此发布/安装时 `prompts/leader.md` 必须随包一起分发。如果更改包名，需同步修改表达式中的包名。
 - 保留 `agent-instructions`：把工作区 `AGENTS.md` / `CLAUDE.md` 注入上下文（不是 skill）。
 - `team_task_*` 工具由 Team 模式运行时自动挂载，不写进 preset；新会话需开启 Agent teamwork。
 
