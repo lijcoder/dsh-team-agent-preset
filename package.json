@@ -1,0 +1,14 @@
+{
+  "name": "@local/dsh-agent-preset",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "DSH Agent Team presets: versioned bundle of role presets (currently leader).",
+  "dsh": {
+    "bundle": {
+      "patch": [
+        "./presets/leader.patch.yml"
+      ]
+    }
+  }
+}
