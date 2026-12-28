@@ -1,5 +1,5 @@
 # Leader preset for a DSH Agent Team.
-# Router-only orchestrator: read-only tools, no bash, no write/edit, no skills.
+# Router-only orchestrator: no file tools, no bash, no write/edit, no skills.
 # Currently delegates only to the built-in `standard` preset.
 - insert:
     - id: preset-leader
@@ -16,9 +16,6 @@
             name: '@deepseek-ai/dsh-tool-registry-native'
             config:
               allow:
-                - read
-                - glob
-                - grep
                 - ask_user_question
                 - subagent
                 - list_agents
@@ -62,19 +59,6 @@
                   thresholdChars: 8192
                   headChars: 4096
                   tailChars: 1024
-          # Read-only filesystem tools: no write, no edit, no apply_patch.
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-            config:
-              read: true
-              readImage: false
-              write: false
-              edit: false
-              applyPatch: false
-          - id: tool-fs-search
-            name: '@deepseek-ai/dsh-tool-fs-search'
-            config:
-              sampleOverCapGlobResults: false
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           # list_agents / send_message / wait_agent (interrupt stays disabled).

@@ -30,9 +30,9 @@ dsh-team-agent-preset/
 ## leader preset 内容
 
 - **人设**：唯一用户接口；只做需求澄清、任务拆分、派活、汇总与汇报；不编码、不评审、不改文件。
-- **只读工具**：`tool-fs`（`write`/`edit`/`applyPatch` 全关）、`tool-fs-search`；**没有 bash**。
+- **不直接访问文件**：不挂 `tool-fs`、`tool-fs-search`，白名单也不含 `read`/`glob`/`grep`；所有文件读写、调研都由子 agent 完成。
 - **派活后不阻塞**：leader 派发子 agent 后直接结束本轮并可接收新消息，子 agent 完成后由完成通知唤醒。
-- **工具白名单**：preset 内挂载 `tool-registry-native`，`allow` 仅包含读（`read`/`glob`/`grep`）、提问（`ask_user_question`）、子 agent 调度（`subagent`/`list_agents`/`send_message`（刻意不放行 `wait_agent`，防止 leader 阻塞等待子 agent；子 agent 完成后会由完成通知自动唤醒 leader））、共享任务板（`team_task_*`）和时间线（`timeline_*`）；宿主注入的 `cua_run_code`、`terminal_*` 及其他未列工具会被过滤（与内置 chat preset 相同机制）。
+- **工具白名单**：preset 内挂载 `tool-registry-native`，`allow` 仅包含提问（`ask_user_question`）、子 agent 调度（`subagent`/`list_agents`/`send_message`，刻意不放行 `wait_agent` 防止阻塞）、共享任务板（`team_task_*`）和时间线（`timeline_*`）；`read`/`glob`/`grep`、`cua_run_code`、`terminal_*` 及其他未列工具全部被过滤（与内置 chat preset 相同机制）。
 - **提问**：`ask_user_question`，用于需求澄清和两个门禁（方案确认、验收）。
 - **子 agent 调度**：`subagent`（`provider: spawn`，`agentPreset: standard`，`allowedAgentPresets: [standard]`）、`list_agents` / `send_message` / `wait_agent`。
 - **没有挂载任何 skill**：不含 `skill-filesystem` 和 `tool-skill`。
