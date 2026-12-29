@@ -58,13 +58,60 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
   const prompt = plugins.get('persona').config.prefix
   assert.equal(prompt, readFileSync('prompts/coordinator.md', 'utf8'))
 
-  await t.test('the shared index has a fallback, not a prescribed project layout', () => {
+  await t.test('the installed prompt requires board and index before dispatch', () => {
+    const setup = prompt.split('## 协调者只管理协作')[0]
+    for (const action of ['create', 'get', 'list', 'update']) {
+      assert.ok(setup.includes(`team_task_${action}`))
+    }
+    assert.match(setup, /缺少任一项.*停止派工/)
+    assert.match(setup, /新根会话.*独立团队目录/)
+    assert.match(setup, /首次派工前.*INDEX\.md.*回读/)
+    assert.match(setup, /子会话.*共用/)
+    assert.doesNotMatch(prompt, /无需文件时|无索引时直接|跨会话续办/)
+  })
+
+  await t.test('the index defines a small common layout and a worker handoff protocol', () => {
     assert.match(prompt, /Coordinator/)
     assert.match(prompt, /Worker/)
     assert.match(prompt, /AGENTS\.md/)
-    assert.ok(prompt.includes('.dsh-team/<team-id>/'))
-    assert.ok(prompt.includes('INDEX.md'))
+    assert.ok(prompt.includes('.dsh-team/<简短主题>/'))
+    assert.match(prompt, /直接将其作为 D，不另套一层/)
+    assert.match(prompt, /已存在就改用更具体的主题名/)
+    assert.doesNotMatch(prompt, /唯一短后缀|换后缀|本次独有后缀/)
+    for (const entry of ['INDEX.md', 'context/', 'artifacts/', 'scratch/']) assert.ok(prompt.includes(entry))
+    const worker = prompt.split('## Worker 协议')[1].split('## Coordinator 收件')[0]
+    assert.match(worker, /先读指定 INDEX\.md.*team_task_get.*claim/)
+    assert.match(worker, /立即停止.*send_message.*lead/)
+    assert.match(worker, /消息和最终答复.*摘要/)
     assert.doesNotMatch(prompt, /tmps\/|worktrees?\b|pipeline\b|WORKSPACE\.md|REQUIREMENTS\.md|流水线|联调|仓库清单/i)
+  })
+
+  await t.test('the packed handoff contract and example agree on artifact events and fields', () => {
+    const worker = prompt.split('## Worker 协议')[1].split('## Coordinator 收件')[0]
+    assert.match(prompt, /先约定交付入口.*单份成果.*D\/artifacts\/<task-id>\/MANIFEST\.md.*write_scopes/)
+    assert.match(worker, /仅摘要任务不造文件/)
+    assert.match(worker, /MANIFEST\.md.*暂停或换手/)
+    assert.match(worker, /阶段成果.*send_message.*lead.*不等回复/)
+    const readme = readFileSync(join(bundle, 'README.md'), 'utf8')
+    for (const event of ['artifact_created', 'artifact_updated', 'artifact_superseded', 'artifact_invalidated']) {
+      assert.ok(worker.includes(event) && readme.includes(event), event)
+    }
+    const example = JSON.parse(readme.match(/```json\n([\s\S]*?)\n```/)[1])
+    assert.equal(example.event, 'artifact_created')
+    const [entry] = example.artifacts
+    assert.ok(entry.path.endsWith(`/artifacts/${example.task_id}/MANIFEST.md`))
+    assert.ok(entry.title && entry.summary)
+    assert.equal(entry.revision, 1)
+    assert.equal(entry.status, 'ready')
+  })
+
+  await t.test('the packed coordinator protocol covers stale, invalid and missing deliveries', () => {
+    const intake = prompt.split('## Coordinator 收件')[1].split('## 中途介入')[0]
+    assert.match(intake, /发送者.*任务归属.*获准路径/)
+    assert.match(intake, /task_id \+ path.*不重复登记.*旧版忽略.*同版冲突/)
+    assert.match(intake, /失效立即停用.*防止迟到消息/)
+    assert.match(intake, /漏报.*预期入口.*不扫描目录.*不轮询/)
+    assert.match(intake, /未确认前不得派发依赖该成果的工作/)
   })
 
   await t.test('progress guidance and the manual compact command are mounted', () => {
@@ -120,17 +167,18 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
       mod.apply(ctx, config)
     }
     // Register otherwise valid definitions under forbidden names to test host injection.
-    for (const name of ['bash', 'subagent_fork', 'apply_patch']) {
+    const blocked = ['bash', 'subagent_fork', 'apply_patch', 'glob', 'grep']
+    for (const name of blocked) {
       tools.register({ ...tools.get('list_agents'), name })
     }
     assert.deepEqual(tools.getAll().map(t => t.name).sort(),
       ['edit', 'interrupt_agent', 'list_agents', 'list_subagent_models', 'present', 'read', 'read_image', 'send_message', 'subagent', 'write'])
-    for (const name of ['wait_agent', 'subagent_fork', 'bash', 'apply_patch']) assert.equal(tools.get(name), undefined)
+    for (const name of ['wait_agent', ...blocked]) assert.equal(tools.get(name), undefined)
     assert.deepEqual(tools.get('subagent').parameters.properties.agent_preset.enum, ['standard'])
     assert.equal(plugins.get('tool-subagent').config.agentPreset, 'standard')
     assert.equal(plugins.get('tool-subagent').config.maxDepth, undefined)
     assert.equal(plugins.get('tool-fs').config.applyPatch, false)
-    for (const name of ['read', 'write', 'edit', 'glob', 'grep', 'team_task_create', 'team_task_update', 'timeline_tasks']) {
+    for (const name of ['read', 'write', 'edit', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update', 'timeline_tasks']) {
       assert.ok(registry.config.allow.includes(name), name)
     }
 
