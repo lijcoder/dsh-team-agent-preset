@@ -1,72 +1,62 @@
-# dsh-team-agent-preset
+# 团队模式
 
-DSH Agent Team 的 agent preset 配置仓库（bundle）。当前只包含 `leader` 角色；后续角色（analyst / developer / reviewer / tester）按同一结构新增。
+团队模式（预设 ID：`team`）是 DSH 的通用协作模式。一个会话围绕一个共同目标，**Coordinator** 组织任务、协调成员、维护共享上下文并核实结果；**Worker** 使用内置 `standard`，按任务承担不同职责。工作方法由当前项目和用户决定，空目录、资料整理、研究分析和软件项目都可以使用。
 
-## 目录结构
+## 开始使用
 
-```
-dsh-team-agent-preset/
-  package.json                 # bundle 清单，version 即发布版本
-  presets/
-    leader.patch.yml           # leader 角色声明（人设通过 !!js 引用 prompts/leader.md）
-  prompts/
-    leader.md                  # leader 的人设/提示词（可独立编辑）
-  CHANGELOG.md                 # 变更记录
-  README.md
-```
+1. 在 DSH 的 Plugins 中从本地目录安装或更新本 bundle。运行环境需提供 `standard`、本地 `spawn` 和 Agent teamwork。
+2. 在要工作的目录新建会话，选择 **团队模式**，开启 **Agent teamwork**。后者是提供共享任务板的宿主开关；Timeline 可选。安装不会修改 Standard 或代你打开全局开关。
+3. 说明目标、限制和期望的交付方式。例如：
 
-后续可选目录（需要时再建）：`skills/`（角色专属 skill 文件）。
+> 比较这两份调研材料，分别核实数据来源和结论差异。先不要改原文件。派出任务后告诉我成员名和任务号。
 
-## 版本与升级约定
+Coordinator 会按需拆分任务，派出后回复回执并结束本轮。你可以继续给它新线索，也可以直接进入成员会话提问。回执不等于任务完成；工作成果和验证依据在收齐后单独汇报。
 
-- 只修改 Git 管理的源文件，不直接改 `~/.dsh/profiles/.../node_modules` 里的安装副本；不在 profile 的 `cordis.patch.yml` 里再覆盖同一 preset 行。
-- 每次变更递增 `package.json` 的 `version` 并更新 `CHANGELOG.md`。
-- preset `id` 是契约（会话日志记录它、leader 的 `allowedAgentPresets` 引用它），不要重命名或删除；要换角色新增 id。
-- 升级步骤：改源文件 → 递增 version → 重新安装 bundle（`plugin_manager install_bundle`，target 为本目录）→ 查看 `list_bundles` / `list_plugins` → 新开会话验证（旧会话保留旧 revision）。
-- 回滚：`git checkout <上一个 tag>` 后重新安装，再开新会话。
-- 工具白名单、`allowedAgentPresets` 属于安全边界，变更要单独 review。
-- 角色间有关联，放在同一个 bundle 里一起升级。
+## 协调者能力
 
-## leader preset 内容
+- **进度与上下文**：Coordinator 在开始和关键节点简报进展，不等待成员完成。会话空闲时可输入 `/compact` 手动压缩较早的对话记录。
+- **图片与成果**：可用 `read_image` 理解图片文件，需宿主提供附件服务且当前模型支持图片输入。需要独立文件时，Coordinator 用 `present` 在主会话交付已核实的最终成果。
+- **成员模型**：默认沿用宿主派工设置。用户指定或任务需要时，Coordinator 可通过 `list_subagent_models` 查询并为新 Worker 选择模型和推理强度。实际可选范围受宿主授权限制，成员预设仍是 `standard`。
 
-- **人设**：唯一用户接口；只做需求澄清、任务拆分、派活、汇总与汇报；不编码、不评审、不改文件。
-- **不直接访问文件**：不挂 `tool-fs`、`tool-fs-search`，白名单也不含 `read`/`glob`/`grep`；所有文件读写、调研都由子 agent 完成。
-- **派活后不阻塞**：leader 派发子 agent 后直接结束本轮并可接收新消息，子 agent 完成后由完成通知唤醒。
-- **工具白名单**：preset 内挂载 `tool-registry-native`，`allow` 仅包含提问（`ask_user_question`）、子 agent 调度（`subagent`/`list_agents`/`send_message`，刻意不放行 `wait_agent` 防止阻塞）、共享任务板（`team_task_*`）和时间线（`timeline_*`）；`read`/`glob`/`grep`、`cua_run_code`、`terminal_*` 及其他未列工具全部被过滤（与内置 chat preset 相同机制）。
-- **提问**：`ask_user_question`，用于需求澄清和两个门禁（方案确认、验收）。
-- **子 agent 调度**：`subagent`（`provider: spawn`，`agentPreset: standard`，`allowedAgentPresets: [standard]`）、`list_agents` / `send_message`（`wait_agent` 在插件里存在但被白名单屏蔽）。
-- **没有挂载任何 skill**：不含 `skill-filesystem` 和 `tool-skill`。
-- **工作规则**：两个人工门禁、任务板 DAG 调度、8 个并行子 agent 的波次派活、写范围错开、上下文包与交付快照、验收问题通道（BUG-n / FIX-n）、失败重试上限、汇报格式。
-- 提示词存放在 `prompts/leader.md`，`presets/leader.patch.yml` 里通过 `!!js` 在加载时读取：**只从已安装包中解析**（`createRequire(baseUrl).resolve('@lijcoder/dsh-team-agent-preset/package.json')` 所在包的 `prompts/leader.md`），不读取源码目录；因此发布/安装时 `prompts/leader.md` 必须随包一起分发。如果更改包名，需同步修改表达式中的包名。
-- 保留 `agent-instructions`：把工作区 `AGENTS.md` / `CLAUDE.md` 注入上下文（不是 skill）。
-- `team_task_*` 工具由 Team 模式运行时自动挂载，不写进 preset；新会话需开启 Agent teamwork。
+## 工作区决定工作方法
 
-## 子 agent
+有适用的 `AGENTS.md` 等指引时，团队遵循其中的目录、工具、准备步骤、验证和交付要求。没有项目指引也能开始，不需要预装特定领域的工具、先建立固定目录树或套用固定工作流程。
 
-只允许内置的 `standard` preset（拥有完整读写、搜索与 bash 工具），不传 `agent_preset` 时也默认用 `standard`。派活时在简报中写明它本次担任的角色（分析、开发、审查、测试）、边界和交付格式。
+需要共享或交接时，团队目录按以下顺序选取，始终遵守工作区和权限边界：
 
-注意：目前审查与测试也用 `standard`，不是机制上的只读/受限工具，只靠简报约束。后续可新增专用角色 preset 并用 `allowedAgentPresets` 切换。
+1. 用户明确指定的位置。
+2. 当前项目明确约定的位置，不凭已有目录名推测。
+3. 未指定时使用 `.dsh-team/<team-id>/`，不同团队分别命名。
 
-## 安装
+默认只建立团队目录与 `INDEX.md`。Coordinator 维护目标、约定、有效决策、资料导航和待决问题，引用现有资料而非复制全文。Worker 按实际任务维护自己的成果，必要时建立子索引。如何组织其他资源、是否需要额外文件，由项目和任务决定。纯问答不建目录；禁止落盘时用任务说明和消息交接。
 
-让 DSH 里的 agent 安装（推荐）：
+例如，项目可自行约定“团队资料放在 `notes/groups/<team-id>/`，原始资料只读，正式报告由指定成员放在 `publications/`”。这些路径是该项目的约定，不是团队模式的默认值。切换工作区要重新核对路径、资料和授权。
 
-```
-plugin_manager install_bundle，target = /Users/lijie/work/ai/dsh-team-agent-preset
-```
+## 如何协作
 
-安装会改动 DSH profile 并加载插件代码，需要 Full access 或授权。
+- **任务板**记录实际任务 ID、负责人、依赖和执行状态；Timeline 展示阶段与里程碑。索引不重复维护任务板。
+- **派工简报**写明职责、目标、输入依据、边界、验收方式、产物位置和交接要求。Worker 按索引检索相关资料，无索引时直接使用简报中的上下文。
+- **对话和通知**用于实时协作。Worker 可以直接交流和答复用户；涉及共同决策、资源冲突、依赖或授权变化时通知 Coordinator。仅修改文件或任务板不会唤醒成员。
+- **验证**取决于目标和风险。例如调研核查出处，数据分析复算结果，重要交付可另派独立成员验证。讨论、批准、执行和验收分别处理。
 
-或使用 CLI（如果当前环境可用）：
+| 你可以这样说 | 团队的处理方式 |
+| --- | --- |
+| “只讨论一个新想法，不影响正在做的事。” | 复用空闲成员或另派只读分析，不把想法当作执行授权。 |
+| “等 A 完成再做 B。” | 记录任务依赖，在前置工作完成后显式派发，不把消息排队当作任务依赖。 |
+| “补充一条线索。” | 更新说明并通知相关成员，不重启整个团队。 |
+| “先暂停这项工作。” | 请求安全收尾，记录现场和恢复条件；没有回执不宣称已暂停。 |
+| “立即停止这个成员。” | 请求中断指定成员的当前轮次。中断不等于回滚，也不保证所有外部操作已结束。 |
+| “继续刚才的工作。” | 核对现场、旧指令、有效输入和授权，再续办或交接。 |
 
-```bash
-dsh plugin --profile web add file:/Users/lijie/work/ai/dsh-team-agent-preset
-```
+## 兼容与限制
 
-安装后在 Plugins 页或 `list_plugins` 里能看到 `preset-leader` 行；需要新开会话，preset 改动才会作用于新 agent。
+- 旧版升级：将预设引用 `leader` 改为 `team`，加载项引用 `preset-leader` 改为 `preset-team`。不提供旧 ID 别名，依赖旧 ID 的会话可能无法恢复，升级前请先保存交接记录。成员给根 Agent 发消息仍使用 `lead`。
+- Coordinator 白名单仅开放文件读写与检索、读图、成果交付、用户提问、成员模型查询、派工通信、中断、任务板及 Timeline；不开放 `wait_agent`、Shell、终端、`subagent_fork` 或 `apply_patch`。仅写团队索引是提示词约定，不是目录级权限保护。
+- Coordinator 和内置 Standard 的委派深度均遵循 DSH 全局设置 `subagent.maxDepth`。默认由 Coordinator 统一派工；提高深度上限不会自动授权 Worker 继续派生。深度上限为 `0` 时无法派工。
+- Standard Worker 仍有宿主赋予的工具。“只读”“不再派生”“最多同时运行 4 人”属于协作规则；`write_scopes` 不是锁。暂停和取消是任务详情中的记录，不是新增的原生状态。
 
 ## 验证
 
-1. 新会话选择 `Leader`，打开 Agent teamwork。
-2. 检查该会话的请求工具列表：应出现 `subagent`、`team_task_create` 等，且没有 `bash`、`write`、`edit`、`apply_patch`，也没有 `skill`。
-3. 对 leader 说一个需求，观察它是否先派 `standard` 子 agent 分析、在方案确认处停下来问你，并用任务板记录任务。
+在本仓库运行 `npm test`，需要 Node、npm、tar，且 `DSH_INSTALL_DIR` 指向可解析相关组件的 DSH CLI 安装目录（源码版为 `apps/cli`）。测试使用 DSH 解析器、配置 schema、Cordis 表达式和原生工具注册表检查实际安装包，模拟派单，不安装到 profile，不发模型请求。
+
+新会话可分别试用空目录、已约定团队目录的项目以及明确禁止写文件的任务。确认只展示一个“团队模式”入口，派单只创建 Standard 成员，目录按约定选择，不创建多余文件；同时检查中途讨论不提前触发执行。

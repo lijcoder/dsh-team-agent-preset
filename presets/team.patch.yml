@@ -1,25 +1,30 @@
-# Leader preset for a DSH Agent Team.
-# Router-only orchestrator: no file tools, no bash, no write/edit, no skills.
-# Currently delegates only to the built-in `standard` preset.
 - insert:
-    - id: preset-leader
+    - id: preset-team
       name: '@deepseek-ai/dsh-agent-preset'
       config:
-        id: leader
-        name: Leader
-        description: 团队负责人：只做需求路由、任务调度与汇报，不直接编码。
+        id: team
+        name: 团队模式
+        description: 团队协作：动态组织多个 Agent 完成复杂任务，管理上下文与进度，支持随时讨论、调整与介入。
         order: 10
         plugins:
-          # Leader's own native tool root: only listed tools are declared and callable.
-          # Filters host-injected tools (cua_run_code, terminal_*, non-leader timeline, etc.).
+          # Only listed tools are available to the Coordinator, including host contributions.
           - id: tool-registry-native
             name: '@deepseek-ai/dsh-tool-registry-native'
             config:
               allow:
+                - read
+                - read_image
+                - glob
+                - grep
+                - write
+                - edit
+                - present
                 - ask_user_question
                 - subagent
+                - list_subagent_models
                 - list_agents
                 - send_message
+                - interrupt_agent
                 - team_task_create
                 - team_task_get
                 - team_task_list
@@ -37,13 +42,27 @@
                   const fs = process.getBuiltinModule('node:fs');
                   const path = process.getBuiltinModule('node:path');
                   const req = process.getBuiltinModule('node:module').createRequire(baseUrl);
-                  const promptPath = path.join(path.dirname(req.resolve('@lijcoder/dsh-team-agent-preset/package.json')), 'prompts', 'leader.md');
+                  const promptPath = path.join(path.dirname(req.resolve('@lijcoder/dsh-team-agent-preset/package.json')), 'prompts', 'coordinator.md');
                   return fs.readFileSync(promptPath, 'utf8');
                 })()
+          - id: progress-updates
+            name: '@deepseek-ai/dsh-progress-updates'
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
               maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          # The allowlist filters tool names, not paths. The persona owns the document-only policy.
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              readImage: true
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
           - id: compaction
             name: cordis:group
             group: true
@@ -53,6 +72,8 @@
             config:
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:
@@ -61,17 +82,20 @@
                   tailChars: 1024
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
-          # list_agents / send_message / wait_agent (interrupt stays disabled).
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          # Interrupt requests are allowed; wait_agent stays outside the native allowlist.
           - id: tool-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
             config:
-              interrupt: false
-          # Delegation: only the built-in standard preset.
+              interrupt: true
+          # Spawn a fresh Standard context. The assignment carries the role and scope.
           - id: tool-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
             config:
               provider: spawn
               toolName: subagent
               agentPreset: standard
-              allowedAgentPresets:
-                - standard
+              allowedAgentPresets: [standard]
+              modelSelection: true
+              modelDiscovery: true

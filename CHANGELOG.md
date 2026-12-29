@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.1-alpha.2
+
+- 将 Leader 改为通用的“团队模式”，预设 ID 从 `leader` 改为 `team`，加载项 ID 从 `preset-leader` 改为 `preset-team`，不保留旧 ID 别名。
+- Coordinator 按目标为 Standard 成员分配职责，委派深度遵循 DSH 全局设置，按任务风险安排验证。成员可直接与用户及彼此交流，关键决策同步给 Coordinator。
+- 增加文件检索和读写能力，按需维护团队目录与 `INDEX.md`。目录位置和工作流程遵循用户及项目约定。
+- Coordinator 支持进度简报、手动压缩上下文（`/compact`）、读取图片、交付文件，以及查询和选择宿主允许的成员模型。
+- 支持中途追加、按依赖排队、安全暂停、指定成员中断和恢复交接；保留派单后立即返回的异步行为。
+- 新增离线测试，覆盖安装包加载、通用索引约定、工具权限和异步派单。
+
 ## v0.0.1-alpha.1
 
 - 新增 `leader` preset（`presets/leader.patch.yml`）：纯路由型团队负责人，唯一用户接口，不写代码、不评审、不改文件。
