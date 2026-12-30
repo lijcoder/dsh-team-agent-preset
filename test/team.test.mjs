@@ -65,10 +65,15 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
     }
     assert.match(setup, /缺少任一项.*停止派工/)
     assert.match(setup, /新根会话.*独立团队目录/)
+    assert.match(setup, /缺少索引不能证明目录不存在/)
     assert.match(setup, /首次派工前.*INDEX\.md.*回读/)
     assert.match(setup, /子会话.*共用/)
     assert.doesNotMatch(prompt, /无需文件时|无索引时直接|跨会话续办/)
   })
+
+  const worker = prompt.split('## Worker 协议')[1].split('## Coordinator 收件')[0]
+  const intake = prompt.split('## Coordinator 收件')[1].split('## 中途介入')[0]
+  const readme = readFileSync(join(bundle, 'README.md'), 'utf8')
 
   await t.test('the index defines a small common layout and a worker handoff protocol', () => {
     assert.match(prompt, /Coordinator/)
@@ -79,34 +84,39 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
     assert.match(prompt, /已存在就改用更具体的主题名/)
     assert.doesNotMatch(prompt, /唯一短后缀|换后缀|本次独有后缀/)
     for (const entry of ['INDEX.md', 'context/', 'artifacts/', 'scratch/']) assert.ok(prompt.includes(entry))
-    const worker = prompt.split('## Worker 协议')[1].split('## Coordinator 收件')[0]
     assert.match(worker, /先读指定 INDEX\.md.*team_task_get.*claim/)
     assert.match(worker, /立即停止.*send_message.*lead/)
-    assert.match(worker, /消息和最终答复.*摘要/)
+    assert.match(worker, /临时文件.*scratch\/.*不用系统共享临时路径/)
+    assert.match(prompt, /write_scopes.*D\/scratch\//)
     assert.doesNotMatch(prompt, /tmps\/|worktrees?\b|pipeline\b|WORKSPACE\.md|REQUIREMENTS\.md|流水线|联调|仓库清单/i)
   })
 
-  await t.test('the packed handoff contract and example agree on artifact events and fields', () => {
-    const worker = prompt.split('## Worker 协议')[1].split('## Coordinator 收件')[0]
-    assert.match(prompt, /先约定交付入口.*单份成果.*D\/artifacts\/<task-id>\/MANIFEST\.md.*write_scopes/)
-    assert.match(worker, /仅摘要任务不造文件/)
-    assert.match(worker, /MANIFEST\.md.*暂停或换手/)
-    assert.match(worker, /阶段成果.*send_message.*lead.*不等回复/)
-    const readme = readFileSync(join(bundle, 'README.md'), 'utf8')
-    for (const event of ['artifact_created', 'artifact_updated', 'artifact_superseded', 'artifact_invalidated']) {
+  await t.test('the packed prompt separates direct relay from delegated synthesis', () => {
+    const routing = prompt.split('## 协调者只管理协作')[1].split('## Worker 协议')[0]
+    assert.match(routing, /不得自行总结报告.*不为转发而增加总结任务/)
+    assert.match(routing, /另一名 Standard Worker.*blocked_by.*前置任务完成且对应成果有效/)
+    assert.match(routing, /短结果原样转发.*文件只传已登记入口/)
+    for (const field of ['depth', 'delivery', 'audience']) assert.ok(routing.includes('`' + field + '`'))
+    for (const token of ['quick', 'normal', 'deep', 'audit', 'inline', 'file', 'worker', 'user', 'coordinator']) {
+      assert.ok(routing.includes('`' + token + '`'), token)
+    }
+    assert.match(intake, /offset.*limit.*20 行.*不默认读全文/)
+  })
+
+  await t.test('handoff instructions distinguish completion from immediate notifications', () => {
+    assert.match(worker, /单份成果直接链接.*MANIFEST\.md.*不复制任务板状态/)
+    assert.match(worker, /`complete`.*确认成功后只在最终答复交接一次.*不要用 `send_message` 报完成/)
+    for (const event of ['TASK_COMPLETED', 'ARTIFACT_READY', 'ARTIFACT_UPDATED', 'ARTIFACT_SUPERSEDED', 'ARTIFACT_INVALIDATED']) {
       assert.ok(worker.includes(event) && readme.includes(event), event)
     }
-    const example = JSON.parse(readme.match(/```json\n([\s\S]*?)\n```/)[1])
-    assert.equal(example.event, 'artifact_created')
-    const [entry] = example.artifacts
-    assert.ok(entry.path.endsWith(`/artifacts/${example.task_id}/MANIFEST.md`))
-    assert.ok(entry.title && entry.summary)
-    assert.equal(entry.revision, 1)
-    assert.equal(entry.status, 'ready')
+    const examples = readme.split('\n').filter(line => line.startsWith('[TASK_COMPLETED] '))
+    assert.equal(examples.length, 2)
+    assert.match(examples[0], /^\[TASK_COMPLETED\] task-1 \| inline \| [^|]+$/)
+    assert.match(examples[1], /^\[TASK_COMPLETED\] task-2 \| file \| artifacts\/sample-method\.md \| r1 \| ready \| [^|]+$/)
+    for (const example of examples) assert.ok(example.length <= 500)
   })
 
   await t.test('the packed coordinator protocol covers stale, invalid and missing deliveries', () => {
-    const intake = prompt.split('## Coordinator 收件')[1].split('## 中途介入')[0]
     assert.match(intake, /发送者.*任务归属.*获准路径/)
     assert.match(intake, /task_id \+ path.*不重复登记.*旧版忽略.*同版冲突/)
     assert.match(intake, /失效立即停用.*防止迟到消息/)
