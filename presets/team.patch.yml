@@ -83,13 +83,13 @@
             name: '@deepseek-ai/dsh-tool-subagent-control'
             config:
               interrupt: true
-          # Spawn a fresh Standard context. The assignment carries the role and scope.
+          # Spawn a fresh PTC context. The assignment carries the role and scope.
           - id: tool-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
             config:
               provider: spawn
               toolName: subagent
-              agentPreset: standard
-              allowedAgentPresets: [standard]
+              agentPreset: ptc
+              allowedAgentPresets: [ptc]
               modelSelection: true
               modelDiscovery: true

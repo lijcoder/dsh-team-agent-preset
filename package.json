@@ -1,9 +1,9 @@
 {
   "name": "@lijcoder/dsh-team-agent-preset",
-  "version": "0.0.1-alpha.4",
+  "version": "0.0.1-alpha.5",
   "private": true,
   "type": "module",
-  "description": "Team mode for DSH: a Coordinator delegates work to Standard workers and maintains shared context.",
+  "description": "Team mode for DSH: a Coordinator delegates work to PTC workers and maintains shared context.",
   "files": ["presets/team.patch.yml", "prompts/coordinator.md", "CHANGELOG.md"],
   "scripts": { "test": "node --test test/team.test.mjs" },
   "dsh": {
