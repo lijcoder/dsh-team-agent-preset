@@ -20,6 +20,27 @@ export const json = value => JSON.stringify(value, null, 2) + '\n'
 export const integrity = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
+const suffixes = { 'locale/en.json': ' (Dev)', 'locale/zh.json': '（开发版）' }
+export const localeFiles = Object.keys(suffixes)
+
+// DSH discovers the bundle through English. Only the card title differs by channel.
+function readCards(read, paths, dev) {
+  const originals = {}
+  const snapshots = {}
+  for (const file of paths) {
+    originals[file] = read(file)
+    const data = JSON.parse(originals[file])
+    for (const field of ['title', 'description']) {
+      assert.ok(typeof data.meta?.[field] === 'string' && data.meta[field].trim(), `${file}: meta.${field} 不能为空`)
+    }
+    const suffix = suffixes[file]
+    assert.equal(data.meta.title.endsWith(suffix), dev, `${file}: 标题与构建通道不符`)
+    if (!dev) data.meta.title += suffix
+    snapshots[file] = json(data)
+  }
+  return { originals, snapshots }
+}
+
 // Preserve the spelling in historical manifests and build keys. Tags and display use one v.
 export const versionTag = version => version.startsWith('v') ? version : `v${version}`
 
@@ -118,7 +139,14 @@ export function readRuntime(read, { tag, expectedName } = {}) {
   const pluginPaths = old ? [] : knownPlugins.filter(file => manifest.files?.includes(file))
   assert.ok(!pluginPaths.includes(legacyPolicy) || !pluginPaths.includes(policy), '白名单插件新旧路径不能并存')
   const runtime = old ? [patch, legacy] : [patch, prompt, protocol, ...pluginPaths]
-  assert.deepEqual([...manifest.files].sort(), [...runtime, 'CHANGELOG.md'].sort(), '请核对运行文件清单')
+  const locales = localeFiles.some(file => manifest.files.includes(file)) ? localeFiles : []
+  assert.deepEqual([...manifest.files].sort(), [...runtime, ...locales, 'CHANGELOG.md'].sort(), '请核对运行文件清单')
+  if (locales.length) {
+    for (const key of ['./package.json', './locale/*.json', './plugins/*.mjs', './presets/*.yml', './prompts/*.md']) {
+      assert.equal(manifest.exports?.[key], key, `需要保留包内路径导出：${key}`)
+    }
+  }
+  const { originals, snapshots } = readCards(read, locales, dev)
   const files = Object.fromEntries(runtime.map(file => [file, read(file)]))
   files[patch] = patchIdentity(files[patch], dev, false, old ? ['package.json'] : [prompt, protocol], pluginPaths)
   const workerVersion = old ? null : files[protocol].match(/^# Team Worker 协议 (v\d+)$/m)?.[1]
@@ -131,13 +159,17 @@ export function readRuntime(read, { tag, expectedName } = {}) {
   const { scripts, description, files: list, ...settings } = manifest
   settings.name = name
   settings.version = baseVersion
-  const contentHash = digest([settings, files])
+  // Hash the same display variant on both channels. No locales means the original key is preserved.
+  const contentHash = digest([settings, { ...files, ...snapshots }])
   // Normalize manifest metadata separately; never rewrite the prompt or protocol text.
   const metadata = new Set(['version', 'author', 'license', 'repository', 'homepage', 'keywords', 'bugs', 'private'])
+  // These pass-through exports only surface files that were already directly addressable.
+  if (locales.length && Object.entries(settings.exports).every(([key, target]) => key === target)) metadata.add('exports')
   const keys = Object.keys(settings).filter(key => !metadata.has(key)).sort()
   const config = Object.fromEntries(keys.map(key => [key, settings[key]]))
   const comparable = { 'package.json': json(config), ...files }
   const runtimeHash = digest(comparable)
-  return { raw, manifest, baseVersion, files, pluginPaths, contentHash, comparable, runtimeHash, workerVersion, dev,
+  return { raw, manifest, baseVersion, files: { ...files, ...originals }, snapshots, pluginPaths,
+    contentHash, comparable, runtimeHash, workerVersion, dev,
     snapshotMatches: !dev || snapshot[2] === contentHash.slice(0, 12) }
 }

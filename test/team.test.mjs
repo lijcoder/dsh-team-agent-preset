@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -44,6 +44,8 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
   const profile = join(fixture, 'profiles', 'isolated')
   const bundle = join(profile, 'node_modules', pack.name)
   mkdirSync(bundle, { recursive: true })
+  // Give the synthetic profile its own package scope, just like a real DSH installation.
+  writeFileSync(join(profile, 'package.json'), JSON.stringify({ name: 'test-profile', private: true }))
   execFileSync('tar', ['-xzf', join(fixture, pack.filename), '--strip-components=1', '-C', bundle])
   const manifest = JSON.parse(readFileSync(join(bundle, 'package.json'), 'utf8'))
   const layers = loadOverlayPatches('dsh', join(bundle, manifest.dsh.bundle.patch))

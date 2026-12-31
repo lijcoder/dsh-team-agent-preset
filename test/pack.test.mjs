@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { localLinks } from '../scripts/doc-links.mjs'
 import { profileLoader } from './profile.mjs'
-import { readRuntime, versionTag } from '../scripts/runtime.mjs'
+import { localeFiles, readRuntime, versionTag } from '../scripts/runtime.mjs'
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
 const stable = '@lijcoder/dsh-team-agent-preset'
@@ -21,7 +21,7 @@ const read = path => readFileSync(path, 'utf8')
 const policy = 'plugins/ptc-tool-allowlist.mjs'
 const suppress = 'plugins/prompt-section-suppress.mjs'
 const historicalInputs = ['package.json', 'README.md', 'CHANGELOG.md', patch, prompt, protocol]
-const inputs = [...historicalInputs, policy, suppress]
+const inputs = [...historicalInputs, policy, suppress, ...localeFiles]
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
 const hasTag = spawnSync('git', ['show-ref', '--quiet', '--verify', `refs/tags/${tag}`], { cwd: root }).status === 0
 
@@ -79,6 +79,34 @@ test('the installed README is self-contained and the package excludes maintenanc
     assert.ok(files.has(target), `unpackaged README target: ${target}`)
   }
   assert.deepEqual([...files].filter(p => /^(?:AGENTS\.md$|(?:docs|test|evals|scripts|\.githooks)\/)/.test(p)), [])
+})
+
+test('DSH reads localized bundle cards for both channels without icons or internal plugin metadata', {
+  skip: !process.env.DSH_INSTALL_DIR && 'set DSH_INSTALL_DIR to read real bundle metadata',
+}, async t => {
+  const cwd = fixture(t)
+  const [pkg] = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--offline', '--json'], { cwd, encoding: 'utf8' }))
+  const dev = run(cwd, ['dev'])
+  const stableDir = unpack(cwd, { archive: join(cwd, pkg.filename), info: pkg })
+  const devDir = unpack(cwd, dev)
+  const cli = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+  const { readPluginMeta } = await import(pathToFileURL(cli.resolve('@deepseek-ai/dsh-app-boot')).href)
+  const cases = [
+    [stableDir, stable, { en: 'Team mode', zh: '团队模式' }],
+    [devDir, `${stable}-dev`, { en: 'Team mode (Dev)', zh: '团队模式（开发版）' }],
+  ]
+  for (const [dir, name, title] of cases) {
+    const url = pathToFileURL(join(dir, 'package.json')).href
+    const meta = readPluginMeta(name, url)
+    assert.equal(meta.error, undefined)
+    assert.deepEqual(meta.title, title)
+    assert.equal(meta.icon, undefined)
+    for (const lang of ['en', 'zh']) {
+      const source = JSON.parse(read(join(root, `locale/${lang}.json`)))
+      assert.equal(meta.description[lang], source.meta.description)
+    }
+    for (const file of [policy, suppress]) assert.equal(readPluginMeta(`${name}/${file}`, url), undefined)
+  }
 })
 
 test('a version and its Git tag share exactly one v; legacy package contents remain readable', () => {
@@ -219,13 +247,15 @@ test('DSH loads both packages together with separate personas and installed Work
   assert.equal(dev.info.dirty, true)
   assert.equal(dev.info.gitCommit, git('rev-parse', 'HEAD').trim())
   assert.notEqual(dev.info.contentHash, release.info.contentHash)
-  const dirs = [unpack(cwd, release), unpack(cwd, dev)]
+  // Keep installation outside the build package so Node cannot resolve the source via self-reference.
+  const profile = join(dirname(cwd), 'installed')
+  const dirs = [unpack(profile, release), unpack(profile, dev)]
   const cli = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
   const load = name => import(pathToFileURL(cli.resolve(name)).href)
   const { loadOverlayPatches } = await load('@deepseek-ai/dsh-app-boot')
   const { interpolate } = await load('@deepseek-ai/cordis-plugin-loader')
-  const baseUrl = pathToFileURL(join(cwd, 'cordis.yml')).href
-  const loadPlugin = await profileLoader(t, cwd)
+  const baseUrl = pathToFileURL(join(profile, 'cordis.yml')).href
+  const loadPlugin = await profileLoader(t, profile)
   for (const [index, dir] of dirs.entries()) {
     const [{ insert }] = loadOverlayPatches('dsh', join(dir, patch))
     assert.equal(insert.length, 1)

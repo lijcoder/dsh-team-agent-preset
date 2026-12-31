@@ -4,7 +4,16 @@
   "private": true,
   "type": "module",
   "description": "Team mode for DSH: a Coordinator delegates work to PTC workers and maintains shared context.",
+  "exports": {
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./plugins/*.mjs": "./plugins/*.mjs",
+    "./presets/*.yml": "./presets/*.yml",
+    "./prompts/*.md": "./prompts/*.md"
+  },
   "files": [
+    "locale/en.json",
+    "locale/zh.json",
     "presets/team.patch.yml",
     "plugins/ptc-tool-allowlist.mjs",
     "plugins/prompt-section-suppress.mjs",

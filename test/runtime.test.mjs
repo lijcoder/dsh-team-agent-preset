@@ -4,7 +4,7 @@ import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathS
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { name, patch, policy, prompt, protocol, root, suppress } from '../scripts/runtime.mjs'
+import { localeFiles, name, patch, policy, prompt, protocol, root, suppress } from '../scripts/runtime.mjs'
 
 const read = path => readFileSync(path, 'utf8')
 const save = (file, data) => writeFileSync(file, JSON.stringify(data))
@@ -25,7 +25,7 @@ function fixture(t, withTags = false) {
     assert.equal(clone.status, 0, clone.stderr)
   }
   const file = path => join(cwd, path)
-  for (const path of ['package.json', 'README.md', 'CHANGELOG.md', patch, policy, suppress, prompt, protocol,
+  for (const path of ['package.json', 'README.md', 'CHANGELOG.md', ...localeFiles, patch, policy, suppress, prompt, protocol,
     'scripts/runtime.mjs', 'scripts/artifacts.mjs', 'scripts/pack.mjs', 'scripts/doctor.mjs', 'scripts/diff-runtime.mjs']) {
     cpSync(join(root, path), file(path))
   }
@@ -44,6 +44,23 @@ function fixture(t, withTags = false) {
   const diff = (args, status) => run('diff-runtime', args, status)
   return { cwd, env, file, run, pack, diff }
 }
+
+test('changing just the card refreshes its snapshot, not the runtime or its comparison', t => {
+  const { file, pack, diff, run } = fixture(t)
+  const first = pack()
+  const zh = file('locale/zh.json')
+  const data = JSON.parse(read(zh))
+  data.meta.description += ' 描述更新。'
+  save(zh, data)
+  const next = pack()
+  assert.notEqual(first.info.contentHash, next.info.contentHash)
+  assert.equal(first.info.runtimeHash, next.info.runtimeHash)
+  assert.match(diff([first.archive, next.archive, '--exit-code']), /运行内容一致/)
+  assert.equal(pack().archive, next.archive)
+  data.meta.title = ' '
+  save(zh, data)
+  assert.match(run('pack', ['dev'], 1), /zh[.]json: meta[.]title/)
+})
 
 test('build versions stay distinct but promotion and documentation do not change the runtime comparison', t => {
   const { file, diff, pack } = fixture(t)

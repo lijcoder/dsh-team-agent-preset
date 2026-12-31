@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Team mode",
+    "description": "A coordinator assigns tasks to multiple agents and collects their results in one conversation. To delegate tasks, enable Agent teamwork in the model menu."
+  }
+}

@@ -74,7 +74,8 @@ async function npmPack(files, manifest, pluginPaths) {
 async function build(channel, tag) {
   const dev = channel === 'dev'
   const { read, gitCommit, dirty } = source(tag)
-  const { raw, manifest, baseVersion, files, pluginPaths, contentHash, runtimeHash } = readRuntime(read, { tag, expectedName: name })
+  const { raw, manifest, baseVersion, files, snapshots, pluginPaths, contentHash, runtimeHash } =
+    readRuntime(read, { tag, expectedName: name })
   const shortHash = contentHash.slice(0, 12)
   if (dev) files[patch] = devPatch(files[patch], pluginPaths)
 
@@ -106,6 +107,7 @@ async function build(channel, tag) {
     if (dev) {
       manifest.name = identity.name
       manifest.version = version
+      Object.assign(files, snapshots)
       files['README.md'] = `> 本包是团队模式（开发版） \`team-dev\`，快照 \`${version}\`。\n\n` + files['README.md']
     }
     files['package.json'] = dev ? json(manifest) : raw
