@@ -10,12 +10,26 @@ import { pathToFileURL } from 'node:url'
 assert.ok(process.env.DSH_INSTALL_DIR, 'Set DSH_INSTALL_DIR to the installed DSH CLI package directory')
 const cli = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
 const load = name => import(pathToFileURL(cli.resolve(name)).href)
+const { Context } = await load('@deepseek-ai/cordis')
+const { NativeToolRegistry } = await load('@deepseek-ai/dsh-tools/pipeline')
 const { loadOverlayPatches } = await load('@deepseek-ai/dsh-app-boot')
 const { interpolate } = await load('@deepseek-ai/cordis-plugin-loader')
 
+const ptcPath = cli.resolve('@deepseek-ai/dsh-web-app/presets/ptc.patch.yml')
+const [ptcLayer] = loadOverlayPatches('dsh', ptcPath)
+const ptcPreset = ptcLayer.insert.find(row => row.config.id === 'ptc')
+const ptcRoot = ptcPreset.config.plugins.find(row => row.name === '@deepseek-ai/dsh-tool-registry-ptc')
+
+const coordinationTools = [
+  'ask_user_question', 'edit', 'interrupt_agent', 'list_agents', 'list_subagent_models', 'present',
+  'read', 'read_image', 'send_message', 'subagent', 'write',
+]
+const boardTools = ['team_task_create', 'team_task_get', 'team_task_list', 'team_task_update']
+const timelineTools = ['timeline_tree', 'timeline_tasks', 'timeline_read', 'timeline_pull', 'timeline_reply']
+
 test('the packed bundle exposes 团队模式 as team with an installed Coordinator persona', async t => {
   const root = realpathSync('.')
-  const fixture = mkdtempSync(join(root, '.team-test-'))
+  const fixture = mkdtempSync(join(root, '.team-test-协议 {{team}} $&-'))
   t.after(() => {
     assert.equal(dirname(realpathSync(fixture)), root)
     rmSync(fixture, { recursive: true })
@@ -24,7 +38,7 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
     'pack', '--ignore-scripts', '--json', '--pack-destination', fixture], { encoding: 'utf8' }))
   assert.equal(pack.name, '@lijcoder/dsh-team-agent-preset')
   assert.deepEqual(pack.files.map(f => f.path).filter(p => /^(presets|prompts)\//.test(p)).sort(),
-    ['presets/team.patch.yml', 'prompts/coordinator.md'])
+    ['presets/team.patch.yml', 'prompts/team.prompt.md', 'prompts/worker.protocol.md'])
   const bundle = join(fixture, 'node_modules', pack.name)
   mkdirSync(bundle, { recursive: true })
   execFileSync('tar', ['-xzf', join(fixture, pack.filename), '--strip-components=1', '-C', bundle])
@@ -56,91 +70,110 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
   assert.equal(config.name, '团队模式')
   for (const row of config.plugins) await check(row)
   const prompt = plugins.get('persona').config.prefix
-  assert.equal(prompt, readFileSync('prompts/coordinator.md', 'utf8'))
+  const template = readFileSync('prompts/team.prompt.md', 'utf8')
+  const [before, after, ...extra] = template.split('__WORKER_PROTOCOL_PATH__')
+  assert.ok(before && after && !extra.length, 'one protocol reference in the coordinator template')
+  const reference = prompt.slice(before.length, -after.length)
+  assert.equal(prompt, before + reference + after)
+  const protocolPath = JSON.parse(reference)
+  assert.equal(protocolPath, join(bundle, 'prompts', 'worker.protocol.md'))
+  const protocol = readFileSync(protocolPath, 'utf8')
+  assert.equal(protocol, readFileSync('prompts/worker.protocol.md', 'utf8'))
 
-  await t.test('the installed prompt requires board and index before dispatch', () => {
-    const setup = prompt.split('## 协调者只管理协作')[0]
-    for (const action of ['create', 'get', 'list', 'update']) {
-      assert.ok(setup.includes(`team_task_${action}`))
-    }
-    assert.match(setup, /缺少任一项.*停止派工/)
-    assert.match(setup, /新根会话.*独立团队目录/)
-    assert.match(setup, /缺少索引不能证明目录不存在/)
-    assert.match(setup, /首次派工前.*INDEX\.md.*回读/)
-    assert.match(setup, /子会话.*共用/)
-    assert.doesNotMatch(prompt, /无需文件时|无索引时直接|跨会话续办/)
+  await t.test('the persona references the installed worker protocol without embedding or interpolating it', async () => {
+    const { renderPrompt } = await load('@deepseek-ai/dsh-system-prompt')
+    const rendered = renderPrompt({ sections: [{ name: 'deployment:persona-prefix', text: prompt }], variables: {} })
+    assert.equal(rendered, prompt.trim())
+    const version = protocol.match(/^# Team Worker 协议 (v\d+)$/m)?.[1]
+    assert.ok(version && rendered.includes(`成员协议 ${version}（`))
+    assert.ok(!rendered.includes(protocol.split('\n')[0]))
+    assert.doesNotMatch(rendered, /__WORKER_PROTOCOL_PATH__|\{\{/)
   })
 
-  const worker = prompt.split('## Worker 协议')[1].split('## Coordinator 收件')[0]
-  const intake = prompt.split('## Coordinator 收件')[1].split('## 中途介入')[0]
-  const readme = readFileSync(join(bundle, 'README.md'), 'utf8')
-
-  await t.test('the coordinator links assignments to optional Timeline leaves, not board IDs', () => {
-    assert.doesNotMatch(prompt, /standard/i)
-    assert.match(prompt, /派工和改派.*Timeline: tree=<id>; tasks=<ids>.*另列任务板 ID/)
-    assert.match(prompt, /不可用时省略 Timeline/)
-    assert.match(worker, /里程碑、阻塞和最终交接.*不自行改树/)
-    assert.match(prompt, /交付.*timeline_pull/)
+  await t.test('the stock PTC reader can load the protocol from another workspace without a local copy', async t => {
+    const workspace = join(fixture, 'unrelated workspace')
+    mkdirSync(workspace)
+    const { default: Files } = await load('@deepseek-ai/dsh-fs-local')
+    const ctx = new Context()
+    t.after(() => ctx.fiber.dispose())
+    await ctx.use(Files, { cwd: workspace })
+    const host = new NativeToolRegistry()
+    ctx.provide('tools', host)
+    ctx.provide('workingDirectory', { ensure: () => workspace })
+    ctx.provide('systemPrompt', { section() {}, getSectionOrder: () => 0 })
+    const files = ptcPreset.config.plugins.find(row => row.id === 'tool-fs')
+    await ctx.use(await load(files.name), files.config ?? {})
+    const { PtcToolRegistry } = await load(ptcRoot.name)
+    const worker = new PtcToolRegistry(ctx, { name: 'run_code', config: ptcRoot.config })
+    worker.include(host)
+    const reader = worker.bindings().find(tool => tool.name === 'read')
+    const result = await reader.execute({ file_path: protocolPath }, { signal: new AbortController().signal })
+    assert.equal(result.path, protocolPath)
+    assert.equal(result.lines.map(line => line.text).join('\n').trimEnd(), protocol.trimEnd())
   })
 
-  await t.test('the handoff checks ownership and input freshness before completing', () => {
-    assert.match(prompt, /agent_preset: ptc.*不可用.*不回退/)
-    assert.match(prompt, /nextCursor.*cursor/)
-    assert.match(prompt, /TEAM_TASK_PERSISTENCE_UNCONFIRMED.*先查.*不盲目重试/)
-    assert.match(prompt, /中断不释放归属.*reassign.*send_message/)
-    assert.match(worker, /in_progress.*不重复认领/)
-    assert.match(worker, /run_code.*独立读取/)
-    assert.match(worker, /提交前.*仍归本人.*blockedBy.*completed.*修订仍有效.*不提交.*`complete`/)
-    assert.match(intake, /上游重开.*暂停受影响.*reopen/)
+  // These checks protect the packaged instructions, not model compliance or runtime permissions.
+  await t.test('the coordinator lists exactly the approved SDK bindings, not every visible host tool', () => {
+    const list = prompt.split(/\r?\n\s*\r?\n/).find(block => block.includes('`team_task_create`'))
+    assert.ok(list, 'missing coordinator tool list')
+    const names = [...list.matchAll(/`([^`]+)`/g)].map(match => match[1])
+    assert.deepEqual(names.sort(), [...coordinationTools, ...boardTools, ...timelineTools].sort())
+    assert.match(prompt, /仅适用于协调者.*`run_code`/)
+    assert.match(prompt, /禁止调用清单外.*`wait_agent`.*`terminal_\*`.*`user_terminal_\*`.*`session_\*`/)
+    assert.match(prompt, /Node API.*管理工作.*不得.*绕过/)
   })
 
-  await t.test('the index defines a small common layout and a worker handoff protocol', () => {
-    assert.match(prompt, /Coordinator/)
-    assert.match(prompt, /Worker/)
-    assert.match(prompt, /AGENTS\.md/)
-    assert.ok(prompt.includes('.dsh-team/<简短主题>/'))
-    assert.match(prompt, /直接将其作为 D，不另套一层/)
-    assert.match(prompt, /已存在就改用更具体的主题名/)
-    assert.doesNotMatch(prompt, /唯一短后缀|换后缀|本次独有后缀/)
-    for (const entry of ['INDEX.md', 'context/', 'artifacts/', 'scratch/']) assert.ok(prompt.includes(entry))
-    assert.match(worker, /先读指定 INDEX\.md.*team_task_get.*claim/)
-    assert.match(worker, /立即停止.*send_message.*lead/)
-    assert.match(worker, /临时文件.*scratch\/.*不用系统共享临时路径/)
-    assert.match(prompt, /write_scopes.*D\/scratch\//)
-    assert.doesNotMatch(prompt, /tmps\/|worktrees?\b|pipeline\b|WORKSPACE\.md|REQUIREMENTS\.md|流水线|联调|仓库清单/i)
+  await t.test('formal dispatch requires the board; discussion and stopping remain possible without it', () => {
+    assert.match(prompt, /正式派工.*必须.*共享任务板/)
+    assert.match(prompt, /续派.*改派.*工具不全.*停止派工/)
+    assert.match(prompt, /不得用.*MEMORY.*Timeline.*替代任务板/)
+    assert.match(prompt, /仍可讨论.*传达停止要求/)
+    assert.match(prompt, /缺少 Timeline 不阻止派工/)
+    assert.match(prompt, /`inspect`.*不展开整张任务板/)
+    assert.match(prompt, /批量派工.*先核实.*只重试.*未生效/)
+    assert.match(prompt, /只剩等待.*结束本轮.*不轮询/)
   })
 
-  await t.test('the packed prompt separates direct relay from delegated synthesis', () => {
-    const routing = prompt.split('## 协调者只管理协作')[1].split('## Worker 协议')[0]
-    assert.match(routing, /不得自行总结报告.*不为转发而增加总结任务/)
-    assert.match(routing, /另一名 PTC Worker.*blocked_by.*前置任务完成且对应成果有效/)
-    assert.match(routing, /短结果原样转发.*文件只传已登记入口/)
-    for (const field of ['depth', 'delivery', 'audience']) assert.ok(routing.includes('`' + field + '`'))
-    for (const token of ['quick', 'normal', 'deep', 'audit', 'inline', 'file', 'worker', 'user', 'coordinator']) {
-      assert.ok(routing.includes('`' + token + '`'), token)
-    }
-    assert.match(intake, /offset.*limit.*20 行.*不默认读全文/)
+  await t.test('recovery locates the right memory even without the original conversation', () => {
+    assert.match(prompt, /共用一个需求工作区.*AGENTS\.md/)
+    assert.match(prompt, /禁止任何写入.*不创建目录或文件/)
+    assert.match(prompt, /不是硬上限.*授权边界.*暂停条件/)
+    assert.match(prompt, /主单描述.*需求标识.*工作区.*MEMORY.*协议/)
+    assert.match(prompt, /当前根会话任务板.*归属.*MEMORY.*不扫描其他需求/)
+    assert.match(prompt, /用户暂停.*明确恢复.*依赖阻塞.*原授权继续/)
   })
 
-  await t.test('handoff instructions distinguish completion from immediate notifications', () => {
-    assert.match(worker, /单份成果直接链接.*MANIFEST\.md.*不复制任务板状态/)
-    assert.match(worker, /`complete`.*确认成功后只在最终答复交接一次.*不要用 `send_message` 报完成/)
-    for (const event of ['TASK_COMPLETED', 'ARTIFACT_READY', 'ARTIFACT_UPDATED', 'ARTIFACT_SUPERSEDED', 'ARTIFACT_INVALIDATED']) {
-      assert.ok(worker.includes(event) && readme.includes(event), event)
-    }
-    const examples = readme.split('\n').filter(line => line.startsWith('[TASK_COMPLETED] '))
-    assert.equal(examples.length, 2)
-    assert.match(examples[0], /^\[TASK_COMPLETED\] task-1 \| inline \| [^|]+$/)
-    assert.match(examples[1], /^\[TASK_COMPLETED\] task-2 \| file \| artifacts\/sample-method\.md \| r1 \| ready \| [^|]+$/)
-    for (const example of examples) assert.ok(example.length <= 500)
+  await t.test('both dispatch levels pass the protocol and keep child results with the main worker', () => {
+    assert.match(prompt, /实际任务 ID.*协议版本.*绝对路径/)
+    assert.match(prompt, /先用 `read`.*不可读.*版本不符.*报告/)
+    assert.match(prompt, /主 Worker.*自行决定.*子 Worker/)
+    assert.match(protocol, /子 Worker 不得继续派生/)
+    assert.match(protocol, /派生前.*任务板.*归自己/)
+    assert.match(protocol, /局部标识.*同版协议.*禁止再派生/)
+    assert.match(protocol, /未单独建单.*不认领.*不完成主单/)
+    assert.match(protocol, /收齐必要结果.*子单完成.*才能提交主单/)
+    assert.match(protocol, /`send_message`.*直属主 Worker.*失败.*`lead`/)
+    assert.match(prompt, /交接异常.*`send_message`.*补收/)
   })
 
-  await t.test('the packed coordinator protocol covers stale, invalid and missing deliveries', () => {
-    assert.match(intake, /发送者.*任务归属.*获准路径/)
-    assert.match(intake, /task_id \+ path.*不重复登记.*旧版忽略.*同版冲突/)
-    assert.match(intake, /失效立即停用.*防止迟到消息/)
-    assert.match(intake, /漏报.*预期入口.*不扫描目录.*不轮询/)
-    assert.match(intake, /未确认前不得派发依赖该成果的工作/)
+  await t.test('ownership, input versions and complete coverage must be rechecked before delivery', () => {
+    assert.match(protocol, /`pending`.*`ready`.*`claim`.*`in_progress`.*不重复认领/)
+    assert.match(protocol, /提交前重读.*负责人.*授权.*上游.*输入版本/)
+    assert.match(protocol, /基线变化.*停止提交/)
+    assert.match(protocol, /`complete`.*确认成功再报完成/)
+    assert.match(prompt, /缺项.*基线不符.*`completed`.*`ready`.*不放行/)
+    assert.match(prompt, /误报完成.*`reopen`.*再派补查/)
+    assert.match(prompt, /直接和间接依赖.*重开.*`reopen`/)
+    assert.match(prompt, /`write_scopes`.*不是锁/)
+    assert.match(prompt, /相关后代.*分别调用 `interrupt_agent`.*不会级联/)
+    assert.match(prompt, /`reassign`.*通知续办.*不重复认领/)
+  })
+
+  await t.test('release requires current evidence, not just completed tasks or partial acceptance', () => {
+    assert.match(prompt, /未参与原实施.*独立复核/)
+    assert.match(prompt, /跨任务交付.*联合验证/)
+    assert.match(prompt, /当前版本.*证据.*未验证不算通过/)
+    assert.match(prompt, /普通任务.*交付.*待验收.*不自动授权/)
   })
 
   await t.test('progress guidance and the manual compact command are mounted', () => {
@@ -159,13 +192,21 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
     assert.deepEqual(commands, ['compact'])
   })
 
-  const registry = plugins.get('tool-registry-native')
-  await t.test('native lead and PTC members share the live board rules', t => checkBoard(t, registry))
+  const registry = plugins.get('tool-registry-ptc')
+  await t.test('the coordinator uses the stock PTC registry and host runtime with a reduced tool set', () => {
+    assert.deepEqual(config.plugins.find(row => row.id === 'tool-registry-ptc'), ptcRoot)
+    assert.ok(!plugins.has('ptc-runtime'))
+    assert.ok(!config.plugins.some(row => row.isolate?.ptcRuntime))
+    assert.ok(!plugins.has('tool-registry-native'))
+    assert.deepEqual(config.plugins.filter(row => row.id.startsWith('tool-')).map(row => row.id).sort(),
+      ['tool-ask-user', 'tool-fs', 'tool-registry-ptc', 'tool-subagent', 'tool-subagent-control'])
+  })
 
-  await t.test('the native registry exposes images, delivery and delegation without wait, fork or shell', async t => {
-    let tools
-    registry.mod.apply({ tools: { setRoot: root => { tools = root } } }, registry.config)
-    // Only the provider and host services are stubs; the controls and filter are DSH's.
+  await t.test('the PTC lead and stock PTC members share the live board rules', t => checkBoard(t, registry))
+
+  await t.test('the lead exposes only run_code; host and bundled tools remain subject to the prompt', async t => {
+    const tools = new NativeToolRegistry()
+    const coordinator = mountCoordinator(t, registry, tools)
     const provider = { name: 'spawn', continuable: true, capabilities: { agentPreset: true, depthLimit: true, agentOptions: true } }
     const activations = []
     let hostMaxDepth = 1
@@ -193,38 +234,35 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
         },
       },
     }
-    for (const id of ['tool-fs', 'present', 'tool-subagent-control', 'tool-subagent']) {
+    for (const id of ['tool-fs', 'present', 'tool-ask-user', 'tool-subagent-control', 'tool-subagent']) {
       const { mod, config } = plugins.get(id)
       mod.apply(ctx, config)
     }
-    // Register otherwise valid definitions under forbidden names to test host injection.
-    const blocked = ['bash', 'subagent_fork', 'apply_patch', 'glob', 'grep']
-    for (const name of blocked) {
-      tools.register({ ...tools.get('list_agents'), name })
-    }
-    assert.deepEqual(tools.getAll().map(t => t.name).sort(),
-      ['edit', 'interrupt_agent', 'list_agents', 'list_subagent_models', 'present', 'read', 'read_image', 'send_message', 'subagent', 'write'])
-    for (const name of ['run_code', 'wait_agent', ...blocked]) {
-      assert.equal(tools.get(name), undefined)
-      assert.ok(!registry.config.allow.includes(name), name)
+    assert.deepEqual(coordinator.getAll().map(tool => tool.name), ['run_code'])
+    const bindings = () => coordinator.bindings().map(tool => tool.name).sort()
+    assert.deepEqual(bindings(), [...coordinationTools, 'wait_agent'].sort())
+    // The stock registry has no per-tool allowlist. A newly added host binding stays visible.
+    for (const name of ['terminal_open', 'user_terminal_read', 'session_search']) {
+      const remove = tools.register({ ...tools.get('list_agents'), name })
+      assert.ok(bindings().includes(name))
+      assert.equal(coordinator.get(name), undefined)
+      remove()
+      assert.ok(!bindings().includes(name))
     }
     assert.deepEqual(tools.get('subagent').parameters.properties.agent_preset.enum, ['ptc'])
     assert.equal(plugins.get('tool-subagent').config.agentPreset, 'ptc')
     assert.equal(plugins.get('tool-subagent').config.maxDepth, undefined)
     assert.equal(plugins.get('tool-fs').config.applyPatch, false)
-    for (const name of ['read', 'write', 'edit', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update',
-      'timeline_tree', 'timeline_tasks', 'timeline_read', 'timeline_pull', 'timeline_reply']) {
-      assert.ok(registry.config.allow.includes(name), name)
-    }
 
     await t.test('delegation returns a receipt before completion and rejects other presets', async () => {
       const delegate = tools.get('subagent')
-      const args = { name: 'compare', description: '对比资料', prompt: 'task-1：只读对比两份资料' }
+      const args = { name: 'compare', description: '对比资料', prompt: `主 Worker；先读 ${protocolPath}；task-1：只读对比两份资料` }
       const exec = { agent: { model: { current: () => ({}) } }, signal: new AbortController().signal }
       assert.deepEqual(await delegate.execute(args, exec), { kind: 'activation', name: args.name })
       const [request] = activations
       assert.equal(request.provider, 'spawn')
       assert.equal(request.agentPreset, 'ptc')
+      assert.equal(request.prompt[0].text, args.prompt)
       assert.equal(request.agentOptions, undefined)
       assert.equal(request.delivery, 'parent')
       assert.equal(request.maxDepth, hostMaxDepth)
@@ -246,6 +284,49 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
       }
     })
 
+    await t.test('a stock worker can dispatch one more level and explicitly route a receipt to its parent', async () => {
+      const { resolveChildDepth } = await load('@deepseek-ai/dsh-subagent')
+      const agent = (id, depth) => ({ id, session: { header: { delegationDepth: depth } },
+        options: { subagentDepth: depth }, model: { current: () => ({}) } })
+      const main = agent('survey', 1)
+      const child = agent('survey/repo-a', 2)
+      const workerTools = new NativeToolRegistry()
+      const messages = []
+      const workerCtx = { ...ctx, tools: workerTools, subagents: { ...ctx.subagents,
+        resolveMaxDepth: limit => limit ?? 2,
+        startActivation: async request => {
+          resolveChildDepth(request.parent, request.maxDepth)
+          return ctx.subagents.startActivation(request)
+        },
+        resolveName: async (_, name) => name,
+        async sendMessage(sender, recipient, content) {
+          messages.push([sender.id, recipient, content[0].text])
+          return 'received'
+        },
+      } }
+      for (const id of ['tool-subagent', 'tool-subagent-control']) {
+        const row = ptcPreset.config.plugins.find(plugin => plugin.id === id)
+        const mod = await load(row.name)
+        mod.apply(workerCtx, mod.Config(row.config))
+      }
+      const signal = new AbortController().signal
+      const args = { name: 'repo-a', description: '只读核实仓库 A',
+        prompt: `子 Worker；上级 ${main.id}；先读 ${protocolPath}；主单 task-1，局部 A，只读，不再派生。` }
+      const delegate = workerTools.get('subagent')
+      await delegate.execute(args, { agent: main, signal })
+      const activation = activations.at(-1)
+      assert.equal(activation.parent, main)
+      assert.equal(activation.agentPreset, undefined) // inherit ptc, not team
+      assert.equal(activation.prompt[0].text, args.prompt)
+      assert.equal(activation.delivery, 'parent')
+      await assert.rejects(delegate.execute(args, { agent: child, signal }), { code: 'DEPTH_EXCEEDED' })
+      assert.equal(workerTools.get('interrupt_agent'), undefined)
+      const message = 'task-1 / A / R1：已核对，详见约定入口'
+      const receipt = await workerTools.get('send_message').execute({ agent: main.id, message }, { agent: child, signal })
+      assert.deepEqual(receipt, { messageId: 'received' })
+      assert.deepEqual(messages, [[child.id, main.id, message]])
+    })
+
     await t.test('only authorized worker models are advertised and accepted', async () => {
       const exec = { agent: { model: { current: () => ({}) } }, signal: new AbortController().signal }
       const models = await tools.get('list_subagent_models').execute({ provider: 'local' }, exec)
@@ -264,15 +345,24 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
   })
 })
 
+// Mount the actual registry plugin. The host only supplies the scoped registrations and prompt hooks.
+function mountCoordinator(t, registry, host) {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  let root
+  ctx.provide('tools', { setRoot(registry) {
+    root = registry
+    return root.include(host)
+  } })
+  ctx.provide('systemPrompt', { section: () => () => {}, getSectionOrder: () => 0 })
+  registry.mod.apply(ctx, registry.config)
+  return root
+}
+
 // Use DSH’s shipped board, projection and tool bindings; keep the session log in memory.
 async function checkBoard(t, registry) {
-  const { Context } = await load('@deepseek-ai/cordis')
   const { TeamService } = await load('@deepseek-ai/dsh-agent-team')
   const teamTools = await load('@deepseek-ai/dsh-tool-agent-team')
-  const ptcPath = cli.resolve('@deepseek-ai/dsh-web-app/presets/ptc.patch.yml')
-  const [layer] = loadOverlayPatches('dsh', ptcPath)
-  const preset = layer.insert.find(row => row.config.id === 'ptc')
-  const ptcRoot = preset.config.plugins.find(row => row.name === '@deepseek-ai/dsh-tool-registry-ptc')
   const { PtcToolRegistry } = await load(ptcRoot.name)
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
@@ -302,16 +392,14 @@ async function checkBoard(t, registry) {
     listDescendants: async () => members.map(({ id }) => ({ mode: 'continuable', id, path: id })),
   })
   await ctx.use(TeamService)
-  const host = new registry.mod.NativeToolRegistry()
+  const host = new NativeToolRegistry()
   ctx.provide('tools', host)
   ctx.provide('systemPrompt', { section() {}, getSectionOrder: () => 0 })
   await ctx.use(teamTools)
-  let coordinator
-  registry.mod.apply({ tools: { setRoot: root => { coordinator = root } } }, registry.config)
-  coordinator.include(host)
+  const coordinator = mountCoordinator(t, registry, host)
   const ptc = new PtcToolRegistry(ctx, { name: 'run_code', config: ptcRoot.config })
   ptc.include(host)
-  const visible = agent => agent === lead ? coordinator.getAll(agent) : ptc.bindings(agent)
+  const visible = agent => (agent === lead ? coordinator : ptc).bindings(agent)
   const call = (agent, suffix, args) => {
     const tool = visible(agent).find(def => def.name === `team_task_${suffix}`)
     return tool.execute(args, { agent, signal: new AbortController().signal })
@@ -326,8 +414,7 @@ async function checkBoard(t, registry) {
   for (const agent of [lead, ...members]) assert.deepEqual(visible(agent), [])
   await ctx.agentTeams.setEnabled(lead, true)
   for (const agent of [lead, ...members]) {
-    assert.deepEqual(visible(agent).map(tool => tool.name).sort(),
-      ['team_task_create', 'team_task_get', 'team_task_list', 'team_task_update'])
+    assert.deepEqual(visible(agent).map(tool => tool.name).sort(), boardTools)
   }
 
   const input = await create('核实资料')
@@ -359,6 +446,83 @@ async function checkBoard(t, registry) {
   const last = await call(lead, 'list', { cursor: page.nextCursor, limit: 2 })
   assert.deepEqual(last.tasks.map(task => task.subject), ['补查'])
   assert.equal(last.nextCursor, undefined)
+
+  await t.test('a local assignment can run before its parent finishes without unlocking downstream work', async () => {
+    const main = await update(first, await create('汇总各仓库的调查结果'), 'claim')
+    const downstream = await create('评估整体改造方案', [main.id])
+    // Referencing the main task is not a dependency on its completion.
+    const local = await call(first, 'create', { subject: '核实仓库 A', description: `所属主任务：${main.id}` })
+    assert.equal(local.ready, true)
+    const claimedLocal = await update(second, local, 'claim')
+    await update(second, claimedLocal, 'complete')
+    const current = await get(first, main.id)
+    assert.equal(current.owner, first.id)
+    assert.equal(current.status, 'in_progress')
+    assert.equal((await get(lead, downstream.id)).ready, false)
+    await update(first, current, 'complete')
+    assert.equal((await get(lead, downstream.id)).ready, true)
+  })
+
+  await t.test('a four-repo survey missing one result must reopen before the downstream plan is dispatched', async () => {
+    const main = await update(first, await create('核实 A、B、C、D 四仓'), 'claim')
+    const next = await create('四仓方案', [main.id])
+    const inputs = []
+    for (const repo of ['A', 'B', 'C', 'D']) {
+      const row = await call(first, 'create', { subject: `核实 ${repo}`, description: `主单 ${main.id}` })
+      const owned = await update(second, row, 'claim')
+      inputs.push(repo === 'D' ? owned : await update(second, owned, 'complete'))
+    }
+    // The parent reference is descriptive. The board itself accepts this premature completion.
+    const premature = await update(first, main, 'complete')
+    assert.equal((await get(lead, next.id)).ready, true)
+    assert.deepEqual(inputs.filter(item => item.status !== 'completed').map(item => item.subject), ['核实 D'])
+    const reopened = await update(lead, premature, 'reopen')
+    assert.equal(reopened.owner, undefined)
+    assert.equal((await get(lead, next.id)).ready, false)
+    const assigned = await update(lead, reopened, 'reassign', { owner: first.id })
+    await update(second, inputs[3], 'complete')
+    for (const row of inputs) assert.equal((await get(first, row.id)).status, 'completed')
+    await update(first, assigned, 'complete')
+    assert.equal((await get(lead, next.id)).ready, true)
+  })
+
+  await t.test('a reopened input can finish at a new version without changing a running consumer revision', async () => {
+    const base = await update(first, await create('分片规则 R1'), 'claim')
+    const r1 = await update(first, base, 'complete')
+    const table = await update(second, await create('表 A 适配 R1', [r1.id]), 'claim')
+    const next = await create('基于表 A 的读写验证', [table.id])
+    const reopened = await update(lead, r1, 'reopen')
+    const changed = await update(lead, reopened, 'edit', { description: 'R2：改用商户 ID' })
+    const r2 = await update(first, await update(first, changed, 'claim'), 'complete')
+    assert.equal(r2.status, r1.status)
+    assert.notEqual(r2.description, r1.description)
+    const current = await get(second, table.id)
+    assert.equal(current.revision, table.revision) // checking only this number misses R1 → R2
+    const paused = await update(lead, current, 'edit', { description: '暂停：R1 已失效，等待 R2 复验' })
+    await assert.rejects(update(second, table, 'complete'), { code: 'TEAM_TASK_STALE_REVISION' })
+    assert.equal(paused.status, 'in_progress') // a note is not a runtime lock
+    assert.equal((await get(lead, next.id)).ready, false)
+  })
+
+  await t.test('reopening only the first input does not block indirect consumers', async () => {
+    const a = await update(first, await update(first, await create('前置 A'), 'claim'), 'complete')
+    const b = await update(second, await update(second, await create('中间 B', [a.id]), 'claim'), 'complete')
+    const c = await create('下游 C', [b.id])
+    await update(lead, a, 'reopen')
+    assert.equal((await get(lead, c.id)).ready, true)
+    await update(lead, b, 'reopen')
+    assert.equal((await get(lead, c.id)).ready, false)
+  })
+
+  await t.test('overlapping write scopes warn but do not serialize two owners', async () => {
+    const request = { subject: '共享数据源', description: '更新配置', write_scopes: ['shared/config'] }
+    const a = await update(first, await call(lead, 'create', request), 'claim')
+    const b = await update(second, await call(lead, 'create', request), 'claim')
+    assert.equal(b.status, 'in_progress')
+    assert.ok(b.writeScopeWarnings.some(warning => warning.includes(a.id)))
+    await assert.rejects(update(first, b, 'reassign', { owner: first.id }), { code: 'TEAM_LEAD_REQUIRED' })
+  })
+
   await ctx.agentTeams.setEnabled(lead, false)
   for (const agent of [lead, ...members]) assert.deepEqual(visible(agent), [])
 }
