@@ -126,7 +126,7 @@ const [channel, tag] = args
 try {
   if (!(channel === 'dev' && args.length === 1 || channel === 'release' && args.length === 2
     && tag.startsWith('v') && validVersion(tag.slice(1)))) {
-    throw new Error('用法：npm run pack:dev 或 npm run pack:release -- v0.0.1-alpha.7')
+    throw new Error('用法：npm run pack:dev 或 npm run pack:release -- v0.0.1-alpha.8')
   }
   await build(channel, tag)
 } catch (error) {

@@ -1,6 +1,6 @@
 {
   "name": "@lijcoder/dsh-team-agent-preset",
-  "version": "v0.0.1-alpha.7",
+  "version": "v0.0.1-alpha.8",
   "private": true,
   "type": "module",
   "description": "Team mode for DSH: a Coordinator delegates work to PTC workers and maintains shared context.",
