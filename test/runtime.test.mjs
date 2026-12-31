@@ -4,7 +4,7 @@ import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathS
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { name, patch, prompt, protocol, root } from '../scripts/runtime.mjs'
+import { name, patch, policy, prompt, protocol, root, suppress } from '../scripts/runtime.mjs'
 
 const read = path => readFileSync(path, 'utf8')
 const save = (file, data) => writeFileSync(file, JSON.stringify(data))
@@ -25,7 +25,7 @@ function fixture(t, withTags = false) {
     assert.equal(clone.status, 0, clone.stderr)
   }
   const file = path => join(cwd, path)
-  for (const path of ['package.json', 'README.md', 'CHANGELOG.md', patch, prompt, protocol,
+  for (const path of ['package.json', 'README.md', 'CHANGELOG.md', patch, policy, suppress, prompt, protocol,
     'scripts/runtime.mjs', 'scripts/artifacts.mjs', 'scripts/pack.mjs', 'scripts/doctor.mjs', 'scripts/diff-runtime.mjs']) {
     cpSync(join(root, path), file(path))
   }
@@ -85,7 +85,7 @@ test('doctor and diff find a stable local release, including its exact Git tag',
   const tag = 'v0.0.1-alpha.6'
   run('pack', ['release', tag])
   assert.match(diff([tag, 'release', '--exit-code']), /运行内容一致/)
-  assert.match(run('doctor'), /固定包：1\/1 份校验通过/)
+  assert.match(run('doctor'), /固定包：1\/1 份校验通过.*v0[.]0[.]1-alpha[.]6/)
 })
 
 test('raw diff shows each uncommitted runtime edit but never synthetic dev-only identities', t => {
@@ -94,16 +94,41 @@ test('raw diff shows each uncommitted runtime edit but never synthetic dev-only 
   appendFileSync(file(prompt), '\n改动协调者\n')
   appendFileSync(file(protocol), '\n改动成员\n')
   writeFileSync(file(patch), read(file(patch)).replace('readImage: true', 'readImage: false'))
+  appendFileSync(file(policy), '\n// 独立的插件变更\n')
+  appendFileSync(file(suppress), '\n// 独立的提示段变更\n')
   const changed = diff(['--exit-code'], 1)
   for (const text of ['协调者提示词：修改', 'Worker 协议：修改', '预设与工具配置：修改', '+改动协调者', '+改动成员', 'readImage: false']) {
     assert.ok(changed.includes(text), changed)
   }
-  assert.doesNotMatch(changed, /preset-team-dev|团队模式（开发版）|dsh-team-agent-preset-dev\/prompts/)
+  assert.match(changed, /PTC 工具白名单插件：修改/)
+  assert.match(changed, /工具提示段屏蔽插件：修改/)
+  assert.ok(changed.includes('+// 独立的提示段变更'))
+  assert.ok(changed.includes('+// 独立的插件变更'))
+  assert.doesNotMatch(changed, /preset-team-dev|团队模式（开发版）|dsh-team-agent-preset-dev\/(prompts|plugins)/)
   assert.match(run('doctor'), /尚无匹配快照/)
   const b = pack()
   assert.doesNotMatch(diff([a.archive, b.archive, '--stat']), /diff --git/)
   assert.match(diff([a.archive, b.archive]), /\+改动成员/)
   assert.match(diff([]), /运行内容一致/)
+})
+
+test('runtime comparisons keep each snapshot’s original allowlist path and checksum', t => {
+  const { file, pack, diff, run } = fixture(t)
+  const current = pack()
+  const original = read(current.record)
+  const oldPath = 'plugins/team-ptc.mjs'
+  cpSync(file(policy), file(oldPath))
+  for (const path of ['package.json', patch]) {
+    writeFileSync(file(path), read(file(path)).replace(policy, oldPath))
+  }
+  const previous = pack()
+  assert.notEqual(previous.info.contentHash, current.info.contentHash)
+  assert.match(diff([previous.archive, '.', '--exit-code']), /运行内容一致/)
+  const report = diff([previous.archive, current.archive, '--stat'])
+  assert.match(report, /PTC 工具白名单插件：新增/)
+  assert.match(report, /PTC 工具白名单插件（旧路径）：移除/)
+  assert.match(run('doctor'), /开发快照：2\/2 份校验通过/)
+  assert.equal(read(current.record), original)
 })
 
 test('damaged and mismatched archives fail without rewriting the original files', t => {

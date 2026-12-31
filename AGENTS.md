@@ -13,11 +13,11 @@
 ## 改动前后
 
 - 排查版本先在本仓库用 `npm run doctor` 只读核对构建与安装来源；用 `npm run diff:runtime -- <左侧> <右侧>` 对比运行内容。不以磁盘文件或包版本推断当前会话已加载。
-- 维护优先用原版 `ptc`。按问题归因：协调判断看 [Team](prompts/team.prompt.md)，执行交接看 [Worker](prompts/worker.protocol.md)，装载和工具看 [配置](presets/team.patch.yml)。这些是被维护的产物，不是本会话角色。项目特有流程留给业务项目。
+- 维护优先用原版 `ptc`。按问题归因：协调判断看 [Team](prompts/team.prompt.md)，执行交接看 [Worker](prompts/worker.protocol.md)，协调者工具清单看[配置](presets/team.patch.yml)，绑定过滤看[通用白名单插件](plugins/ptc-tool-allowlist.mjs)，宿主独立工具说明看[提示段插件](plugins/prompt-section-suppress.mjs)。这些是被维护的产物，不是本会话角色。项目特有流程留给业务项目。
 - 先说明要省掉哪一步人工协调、如何复现、哪些质量和授权边界不能退化。不要仅凭一次模型输出追加规则。改变既有取舍前，提出证据和替代方案，等用户确认。
 - 资料变更运行 `npm run check:docs`。提交钩子只检查暂存区，手动复查用 `npm run check:docs -- --staged`。新检出运行一次 `npm run hooks:install` 启用，勿覆盖已有钩子。
 - 改动运行行为、工程脚本或打包时运行 `npm run check`（含全部回归），记录环境、结果和跳过项。完整回归需 `DSH_INSTALL_DIR` 指向 DSH CLI 包目录，并有对应本地标签。
-- 只有核心预设功能变更才考虑升级正式版本。文档、测试、打包、诊断和维护工具等基础能力单独提交，不升版、不打版本标签。提交不等于授权发布。
+- 只有核心预设功能变更才考虑升级正式版本。文档、测试、打包、诊断和维护工具等基础能力单独提交，不升版、不打版本标签。提交不等于授权发布。本项目的版本号和 Git 标签统一使用一个 `v` 前缀。更新 DSH 依赖时以最近发布的 RC 及其配套依赖为准。
 - 按[双通道打包决策](docs/decisions/D009-packaging.md)区分开发快照与固定包；新增运行文件时同步检查打包清单、内容摘要和双包加载。未经授权不安装或切换插件、不改宿主设置、不发付费模型请求、不提交或发布。
 
 ## 交接按事件更新

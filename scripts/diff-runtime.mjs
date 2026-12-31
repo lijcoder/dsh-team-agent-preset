@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { archives, newest, readArchive } from './artifacts.mjs'
-import { legacy, name, patch, prompt, protocol, readRuntime, source } from './runtime.mjs'
+import { legacy, legacyPolicy, name, patch, policy, prompt, protocol, readRuntime, source, suppress, versionTag } from './runtime.mjs'
 
 const help = [
   '用法：npm run diff:runtime -- [左侧] [右侧] [--stat] [--exit-code]',
@@ -32,9 +32,9 @@ function input(spec) {
 }
 
 function describe(item) {
-  const label = item.path ? basename(item.path) : item.tag ?? '工作区'
+  const label = item.path ? basename(item.path) : item.tag ? 'Git 标签' : '工作区'
   const origin = item.path && !item.info ? '（无构建记录，未核对完整性）' : ''
-  return `${label}${origin}  ${item.manifest.version}  运行摘要 ${item.runtimeHash.slice(0, 12)}`
+  return `${label}${origin}  ${versionTag(item.manifest.version)}  运行摘要 ${item.runtimeHash.slice(0, 12)}`
 }
 
 function unifiedDiff(left, right) {
@@ -68,7 +68,9 @@ function main(args) {
   console.log(`左：${describe(a)}\n右：${describe(b)}`)
   const labels = {
     [prompt]: '协调者提示词', [legacy]: '旧版协调者提示词', [protocol]: 'Worker 协议',
-    [patch]: '预设与工具配置', 'package.json': '包运行配置',
+    [patch]: '预设与工具配置', [policy]: 'PTC 工具白名单插件',
+    [legacyPolicy]: 'PTC 工具白名单插件（旧路径）', [suppress]: '工具提示段屏蔽插件',
+    'package.json': '包运行配置',
   }
   for (const [file, label] of Object.entries(labels)) {
     const x = a.comparable[file]

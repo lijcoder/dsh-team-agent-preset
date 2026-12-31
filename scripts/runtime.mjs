@@ -8,12 +8,20 @@ import { fileURLToPath } from 'node:url'
 export const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
 export const name = '@lijcoder/dsh-team-agent-preset'
 export const patch = 'presets/team.patch.yml'
+export const policy = 'plugins/ptc-tool-allowlist.mjs'
+// Older archives include this exact path in both their self-reference and content hash.
+export const legacyPolicy = 'plugins/team-ptc.mjs'
+export const suppress = 'plugins/prompt-section-suppress.mjs'
+const knownPlugins = [policy, legacyPolicy, suppress]
 export const prompt = 'prompts/team.prompt.md'
 export const protocol = 'prompts/worker.protocol.md'
 export const legacy = 'prompts/coordinator.md'
 export const json = value => JSON.stringify(value, null, 2) + '\n'
 export const integrity = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+// Preserve the spelling in historical manifests and build keys. Tags and display use one v.
+export const versionTag = version => version.startsWith('v') ? version : `v${version}`
 
 // npm versions used here have a numeric core and an optional prerelease, never a build suffix.
 export function validVersion(value) {
@@ -62,7 +70,7 @@ export function source(tag) {
 }
 
 // Invert only the exact substitutions made by the dev packer. Other changes must remain visible.
-function patchIdentity(text, fromDev, toDev, refs) {
+function patchIdentity(text, fromDev, toDev, refs, pluginPaths) {
   const fields = [
     ['    - id: preset-team', '    - id: preset-team-dev'],
     ['        id: team', '        id: team-dev'],
@@ -79,11 +87,20 @@ function patchIdentity(text, fromDev, toDev, refs) {
     assert.equal(text.split(current).length, 2, `包自引用缺失或重复：${file}`)
     text = text.replace(current, ref(toDev, file))
   }
+  for (const file of knownPlugins) {
+    if (!pluginPaths.includes(file)) {
+      assert.ok(!text.includes(`/${file}`), `插件不在打包清单中：${file}`)
+      continue
+    }
+    const plugin = dev => `name: '${name}${dev ? '-dev' : ''}/${file}'`
+    assert.equal(text.split(plugin(fromDev)).length, 2, `插件自引用缺失或重复：${file}`)
+    text = text.replace(plugin(fromDev), plugin(toDev))
+  }
   assert.ok(!text.includes(`${name}${toDev ? '' : '-dev'}/`), '预设仍指向另一通道')
   return text
 }
 
-export const devPatch = text => patchIdentity(text, false, true, [prompt, protocol])
+export const devPatch = (text, pluginPaths) => patchIdentity(text, false, true, [prompt, protocol], pluginPaths)
 
 export function readRuntime(read, { tag, expectedName } = {}) {
   const raw = read('package.json')
@@ -94,14 +111,16 @@ export function readRuntime(read, { tag, expectedName } = {}) {
   const version = manifest.version
   const snapshot = dev && version.match(/^(.*)[.-]dev\.\d{14}\.h([a-f0-9]{12})$/)
   const baseVersion = dev ? snapshot?.[1] : version
-  assert.ok(typeof baseVersion === 'string' && validVersion(baseVersion), '基础版本号无效')
-  if (tag) assert.equal(tag, `v${baseVersion}`, `标签 ${tag} 与包版本 ${baseVersion} 不一致`)
+  assert.ok(typeof baseVersion === 'string' && validVersion(baseVersion.replace(/^v/, '')), '基础版本号无效')
+  if (tag) assert.equal(tag, versionTag(baseVersion), `标签 ${tag} 与包版本 ${baseVersion} 不一致`)
   assert.equal(manifest.dsh?.bundle?.patch, `./${patch}`)
   const old = !dev && manifest.files?.includes(legacy)
-  const runtime = old ? [patch, legacy] : [patch, prompt, protocol]
+  const pluginPaths = old ? [] : knownPlugins.filter(file => manifest.files?.includes(file))
+  assert.ok(!pluginPaths.includes(legacyPolicy) || !pluginPaths.includes(policy), '白名单插件新旧路径不能并存')
+  const runtime = old ? [patch, legacy] : [patch, prompt, protocol, ...pluginPaths]
   assert.deepEqual([...manifest.files].sort(), [...runtime, 'CHANGELOG.md'].sort(), '请核对运行文件清单')
   const files = Object.fromEntries(runtime.map(file => [file, read(file)]))
-  files[patch] = patchIdentity(files[patch], dev, false, old ? ['package.json'] : [prompt, protocol])
+  files[patch] = patchIdentity(files[patch], dev, false, old ? ['package.json'] : [prompt, protocol], pluginPaths)
   const workerVersion = old ? null : files[protocol].match(/^# Team Worker 协议 (v\d+)$/m)?.[1]
   if (!old) {
     assert.ok(workerVersion && files[prompt].includes(`成员协议 ${workerVersion}（`), 'Worker 协议版本不一致')
@@ -119,6 +138,6 @@ export function readRuntime(read, { tag, expectedName } = {}) {
   const config = Object.fromEntries(keys.map(key => [key, settings[key]]))
   const comparable = { 'package.json': json(config), ...files }
   const runtimeHash = digest(comparable)
-  return { raw, manifest, baseVersion, files, contentHash, comparable, runtimeHash, workerVersion, dev,
+  return { raw, manifest, baseVersion, files, pluginPaths, contentHash, comparable, runtimeHash, workerVersion, dev,
     snapshotMatches: !dev || snapshot[2] === contentHash.slice(0, 12) }
 }

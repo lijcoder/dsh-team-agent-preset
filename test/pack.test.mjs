@@ -8,6 +8,8 @@ import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { localLinks } from '../scripts/doc-links.mjs'
+import { profileLoader } from './profile.mjs'
+import { readRuntime, versionTag } from '../scripts/runtime.mjs'
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
 const stable = '@lijcoder/dsh-team-agent-preset'
@@ -16,7 +18,10 @@ const patch = 'presets/team.patch.yml'
 const prompt = 'prompts/team.prompt.md'
 const protocol = 'prompts/worker.protocol.md'
 const read = path => readFileSync(path, 'utf8')
-const inputs = ['package.json', 'README.md', 'CHANGELOG.md', patch, prompt, protocol]
+const policy = 'plugins/ptc-tool-allowlist.mjs'
+const suppress = 'plugins/prompt-section-suppress.mjs'
+const historicalInputs = ['package.json', 'README.md', 'CHANGELOG.md', patch, prompt, protocol]
+const inputs = [...historicalInputs, policy, suppress]
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
 const hasTag = spawnSync('git', ['show-ref', '--quiet', '--verify', `refs/tags/${tag}`], { cwd: root }).status === 0
 
@@ -28,7 +33,7 @@ function fixture(t, withTags = false) {
     assert.match(basename(dir), /^team-pack-test-[a-zA-Z0-9]+$/)
     rmSync(dir, { recursive: true })
   })
-  const cwd = join(dir, '预设 开发')
+  const cwd = join(dir, 'profiles', '预设 开发')
   if (withTags) git('clone', '--quiet', '--local', '--no-hardlinks', '--no-checkout', root, cwd)
   for (const file of ['scripts/pack.mjs', 'scripts/runtime.mjs', ...inputs]) cpSync(join(root, file), join(cwd, file))
   return cwd
@@ -76,6 +81,21 @@ test('the installed README is self-contained and the package excludes maintenanc
   assert.deepEqual([...files].filter(p => /^(?:AGENTS\.md$|(?:docs|test|evals|scripts|\.githooks)\/)/.test(p)), [])
 })
 
+test('a version and its Git tag share exactly one v; legacy package contents remain readable', () => {
+  const raw = JSON.parse(read(join(root, 'package.json')))
+  assert.match(raw.version, /^v\d/)
+  const tagged = versionTag(raw.version)
+  assert.equal(tagged, raw.version)
+  const inspectVersion = (version, tag) => readRuntime(path => path === 'package.json'
+    ? JSON.stringify({ ...raw, version }) : read(join(root, path)), { tag })
+  const current = inspectVersion(raw.version, tagged)
+  const legacy = inspectVersion(raw.version.slice(1), tagged)
+  assert.equal(current.runtimeHash, legacy.runtimeHash)
+  assert.equal(legacy.baseVersion, raw.version.slice(1))
+  assert.throws(() => inspectVersion('v' + raw.version, tagged), /基础版本号无效/)
+  assert.throws(() => inspectVersion(raw.version, 'v' + tagged), /标签/)
+})
+
 test('uncommitted runtime edits produce immutable snapshots; documentation and scripts reuse them', t => {
   const cwd = fixture(t)
   const original = inputs.map(f => read(join(cwd, f)))
@@ -85,7 +105,9 @@ test('uncommitted runtime edits produce immutable snapshots; documentation and s
   assert.equal(info.name, `${stable}-dev`)
   assert.equal(info.baseVersion, JSON.parse(original[0]).version)
   assert.equal(info.snapshotVersion, info.version)
-  assert.match(info.version, /[.-]dev\.\d{14}\.h[a-f0-9]{12}$/)
+  assert.match(info.version, /^v\d+\.\d+\.\d+.*[.-]dev\.\d{14}\.h[a-f0-9]{12}$/)
+  assert.ok(basename(first.archive).startsWith(`team-dev-${info.baseVersion}-h`))
+  assert.ok(first.output.includes(`${info.name}@${info.version}`))
   assert.ok(info.version.endsWith(info.contentHash.slice(0, 12)))
   assert.equal(info.gitCommit, null)
   const saved = readFileSync(first.archive)
@@ -98,11 +120,11 @@ test('uncommitted runtime edits produce immutable snapshots; documentation and s
   assert.deepEqual(same.info, info)
   assert.equal(same.archive, first.archive)
   const versions = new Set([info.version])
-  for (const file of [prompt, protocol, patch]) {
-    appendFileSync(join(cwd, file), '\n# 这次修改没有提交\n')
+  for (const file of [prompt, protocol, patch, policy, suppress]) {
+    appendFileSync(join(cwd, file), file.endsWith('.mjs') ? '\n// 未提交的插件变更\n' : '\n# 这次修改没有提交\n')
     versions.add(run(cwd, ['dev']).info.version)
   }
-  assert.equal(versions.size, 4)
+  assert.equal(versions.size, 6)
   assert.deepEqual(readFileSync(first.archive), saved)
   const dir = unpack(cwd, first)
   assert.equal(read(join(dir, prompt)), read(join(root, prompt)))
@@ -114,7 +136,7 @@ test('uncommitted runtime edits produce immutable snapshots; documentation and s
 
 test('invalid inputs, ambiguous identity and broken self-references fail closed', t => {
   const cwd = fixture(t)
-  for (const args of [['dev', tag], ['release'], ['release', 'main'], ['release', 'v1.0.0^'], ['release', tag, tag]]) {
+  for (const args of [['dev', tag], ['release'], ['release', 'main'], ['release', 'v1.0.0^'], ['release', `v${tag}`], ['release', tag, tag]]) {
     run(cwd, args, /用法/)
   }
   run(cwd, ['release', 'v9.8.7'], /本地 Git 标签/)
@@ -124,6 +146,13 @@ test('invalid inputs, ambiguous identity and broken self-references fail closed'
   run(cwd, ['dev'], /预设身份/)
   writeFileSync(path, text.replace(protocol, 'prompts/missing.md'))
   run(cwd, ['dev'], /包自引用/)
+  for (const file of [policy, suppress]) {
+    writeFileSync(path, text.replace(file, 'plugins/other.mjs'))
+    run(cwd, ['dev'], /插件自引用/)
+  }
+  writeFileSync(path, text)
+  writeFileSync(join(cwd, policy), 'export const broken =')
+  run(cwd, ['dev'], /SyntaxError/)
 })
 
 test('a damaged snapshot is never silently replaced', t => {
@@ -147,7 +176,7 @@ test('a release contains the exact tagged files, ignoring the worktree and rejec
   assert.equal(release.info.dirty, false)
   assert.equal(release.info.gitCommit, git('rev-parse', `${tag}^{commit}`).trim())
   const dir = unpack(cwd, release)
-  for (const file of inputs) assert.equal(read(join(dir, file)), git('cat-file', 'blob', `${tag}:${file}`))
+  for (const file of historicalInputs) assert.equal(read(join(dir, file)), git('cat-file', 'blob', `${tag}:${file}`))
   assert.match(run(cwd, ['release', tag]).output, /复用/)
   writeFileSync(release.record, JSON.stringify({ ...release.info, gitCommit: 'wrong' }))
   run(cwd, ['release', tag], /gitCommit 不匹配/)
@@ -173,6 +202,10 @@ test('when DSH is available the builder rejects invalid overlay syntax before wr
   const cwd = fixture(t)
   appendFileSync(join(cwd, patch), '\n- insert: [\n')
   run(cwd, ['dev'], /overlay/)
+  writeFileSync(join(cwd, patch), read(join(root, patch)).replace('- read_image', '- read'))
+  run(cwd, ['dev'], /协调者白名单无效/)
+  writeFileSync(join(cwd, patch), read(join(root, patch)).replace('tool:pty-panel', 'tools:sdk'))
+  run(cwd, ['dev'], /工具提示段名单无效/)
 })
 
 test('DSH loads both packages together with separate personas and installed Worker protocols', {
@@ -192,6 +225,7 @@ test('DSH loads both packages together with separate personas and installed Work
   const { loadOverlayPatches } = await load('@deepseek-ai/dsh-app-boot')
   const { interpolate } = await load('@deepseek-ai/cordis-plugin-loader')
   const baseUrl = pathToFileURL(join(cwd, 'cordis.yml')).href
+  const loadPlugin = await profileLoader(t, cwd)
   for (const [index, dir] of dirs.entries()) {
     const [{ insert }] = loadOverlayPatches('dsh', join(dir, patch))
     assert.equal(insert.length, 1)
@@ -202,6 +236,21 @@ test('DSH loads both packages together with separate personas and installed Work
     const preset = (await load(row.name)).default.Config(interpolate({ baseUrl }, row.config))
     assert.equal(preset.id, id)
     assert.equal(preset.name, index ? '团队模式（开发版）' : '团队模式')
+    const entry = preset.plugins.find(p => p.id === 'tool-registry-ptc')
+    if (index) {
+      assert.equal(entry.name, `${stable}-dev/${policy}`)
+      const adapter = await loadPlugin(entry.name)
+      assert.equal(adapter.name, 'ptc-tool-allowlist')
+      assert.equal(adapter.Config(entry.config).allow.length, 20)
+      const sectionPlugin = preset.plugins.find(p => p.id === 'prompt-section-suppress')
+      assert.equal(sectionPlugin.name, `${stable}-dev/${suppress}`)
+      const mod = await loadPlugin(sectionPlugin.name)
+      assert.equal(mod.name, 'prompt-section-suppress')
+      assert.deepEqual(mod.Config(sectionPlugin.config).sections, ['tool:pty', 'tool:pty-panel', 'tool:session-query'])
+    } else {
+      assert.equal(entry.name, '@deepseek-ai/dsh-tool-registry-ptc')
+      assert.ok(!preset.plugins.some(p => p.id === 'prompt-section-suppress'))
+    }
     const persona = preset.plugins.find(p => p.id === 'persona')
     const { prefix } = interpolate({ baseUrl }, persona.config)
     const location = join(dir, protocol)

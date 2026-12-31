@@ -8,7 +8,7 @@
 DSH 加载组合包
   package.json → presets/team.patch.yml → 注册 team 或 team-dev
                   ├─ persona：读取协调者模板，填入本包的协议路径
-                  └─ 工具：复用宿主 PTC，配置文件、交互和成员控制等能力
+                  └─ 工具：协调者白名单 → 原版 PTC 注册器与宿主运行时
 
 业务项目中的根会话
   用户 ⇄ Team（协调者） ⇄ 主 Worker（ptc） ⇄ 可选子 Worker（ptc）
@@ -18,7 +18,13 @@ DSH 加载组合包
              └─ Timeline：可选的整体进度视图
 ```
 
-**装载。** [包清单](../package.json) 的 `dsh.bundle.patch` 指向[预设配置](../presets/team.patch.yml)。顶层 `preset-team` 是 Loader 的加载项 ID；`config.id: team` 是会话选择的预设 ID。子插件在预设内生效。协调者使用宿主提供的 `run_code`，而不是自行实现一套工具。提示词中的允许清单不等于沙箱权限，见 [D003](decisions/D003-ptc.md)。
+**装载。** [包清单](../package.json) 的 `dsh.bundle.patch` 指向[预设配置](../presets/team.patch.yml)。顶层 `preset-team` 是 Loader 的加载项 ID；`config.id: team` 是会话选择的预设 ID。`tool-registry-ptc` 这一行只挂载一个[PTC 工具白名单插件](../plugins/ptc-tool-allowlist.mjs)。
+
+**工具白名单。** `config.allow` 是协调者工具名的唯一运行清单。插件复用宿主 `PtcToolRegistry` 和 `mountRoot()`，保留 `run_code` 入口与原版执行管线。`include` 接收实时工具来源，枚举和按名查询都取“该 Agent 可用 ∩ 名单允许”。可选服务缺席时不会报未知工具，也不会自动创建能力；后来新增的未授权工具不会进入 SDK。不改变宿主注册或 Node 权限。见 [D012](decisions/D012-ptc-allowlist.md)。
+
+**独立工具说明。** [提示段屏蔽插件](../plugins/prompt-section-suppress.mjs)仅依赖系统提示服务和预设作用域，不依赖 PTC。在 `config.sections` 逐项填写完整的 `tool:` 段名；Team 仅覆盖终端、终端面板和会话查询三段。配置与工具白名单分开维护：一个控制教程，另一个控制绑定。不要按工具名前缀批量清空提示。见 [D013](decisions/D013-prompt-sections.md)。
+
+**其他预设如何复用。** `ptc-tool-allowlist` 不依赖 Team 的角色、工具名或预设 ID。其他预设可以把同一模块作为自己的 PTC 根插件，分别传入 `config.allow`（例如 `[read, read_image]`）。每个实例只使用自己的名单；不要再挂第二个 PTC 根。模块当前随本包分发，并非单独的 npm 包。
 
 **协议传递。** `persona.prefix` 在装载时按包名解析[协调者模板](../prompts/team.prompt.md)和 [Worker 协议](../prompts/worker.protocol.md)，将 `__WORKER_PROTOCOL_PATH__` 替换成 JSON 编码的绝对路径，而非协议全文。新成员是原版 `ptc`，不自动继承上级对话或这份协议。派工者要传版本、路径、任务标识与授权，成员先读取并核对。若读不到，先核对实际安装包、执行主机和读取权限。
 
@@ -32,7 +38,7 @@ DSH 加载组合包
 | --- | --- | --- |
 | 何时调查、派工、暂停或验收 | [协调者模板](../prompts/team.prompt.md) | [预设回归](../test/team.test.mjs)中的约束和场景 |
 | 成员接单、收齐子结果、提交前复核 | [成员协议](../prompts/worker.protocol.md) | 两端协议版本、派工消息与根会话验收条件 |
-| 工具缺失、角色装载、预设 ID | [预设配置](../presets/team.patch.yml) | 宿主版本与开关、工具清单、打包时的身份改写 |
+| 工具缺失、角色装载、预设 ID | [预设配置](../presets/team.patch.yml)、[过滤插件](../plugins/ptc-tool-allowlist.mjs) | 仅修改配置中的 `allow` 来调整名单，同步[清单断言](../test/team.test.mjs)，用[作用域回归](../test/allowlist.test.mjs)核对动态开关及成员隔离 |
 | 新增运行文件或改包名 | [包清单](../package.json)、[打包工具](../scripts/pack.mjs) | 运行摘要、包内自引用和[双包测试](../test/pack.test.mjs) |
 | 文档规则和提交门禁 | [检查工具](../scripts/check-docs.mjs)、[提交钩子](../.githooks/pre-commit) | [工具回归](../test/check-docs.test.mjs)用临时仓库验证部分暂存和拦截行为 |
 
@@ -40,7 +46,9 @@ DSH 加载组合包
 
 ## 3. 本地开发和验证
 
-使用原版 `ptc` 在源码仓库维护。已验证环境见[当前状态](STATUS.md)。无需为项目安装第三方依赖。文档检查只需 Node.js，提交钩子还需要 Git。完整回归需要 npm、tar、支持 `git hook run` 的 Git、对应本地标签，以及能加载宿主模块的 DSH CLI 包目录。
+使用原版 `ptc` 在源码仓库维护。已验证环境见[当前状态](STATUS.md)。PTC 和配置解析依赖由 DSH 提供，不在工作区另装副本。文档检查只需 Node.js，提交钩子还需要 Git。完整回归需要 npm、tar、支持 `git hook run` 的 Git、对应本地标签，以及能加载宿主模块的 DSH CLI 包目录。
+
+**版本约定。** 本项目的包版本和 Git 标签都用一个 `v` 前缀，例如 `v0.0.1-alpha.7`。开发快照沿用该前缀；读取旧标签或归档时兼容不带 `v` 的清单，保留原始内容和校验值。DSH 依赖按最近发布的 RC 及其实际配套包选取：当前使用 PTC `^0.4.0-rc.2` 和 Schemastery `~3.21.0`。兼容范围不改变本机运行的宿主版本。
 
 ```sh
 # 新检出在仓库根执行一次；只设置当前仓库，不覆盖其他钩子
@@ -74,8 +82,8 @@ npm run test:pack   # 只排查打包时可单独运行
 ## 4. 从改动到试用
 
 1. 修改源码和相应回归，运行 `npm run check`。用 `npm run pack:dev` 冻结工作区；这一步不要求提交，也不会额外运行提交钩子。
-2. 从 `dist/dev/` 取安装包，按[使用指南](../README.md)在获准的环境中更新 `team-dev`，新建会话，记下快照版本。开发包切换包名、加载项 ID、预设 ID、显示名和两处自引用，避免误读固定包。
-3. 准备固定版本时，用 `npm run pack:release -- v0.0.1-alpha.6` 这样的命令读取已有标签，输出在 `dist/release/`。两种命令都不自动安装或发布；复用与回退见 [D009](decisions/D009-packaging.md)。
+2. 从 `dist/dev/` 取安装包，按[使用指南](../README.md)在获准的环境中更新 `team-dev`，新建会话，记下快照版本。开发包切换包名、加载项 ID、预设 ID 和显示名，并改写模板、协议及内部插件的包自引用，避免误读固定包。
+3. 准备固定版本时，用 `npm run pack:release -- v0.0.1-alpha.7` 这样的命令读取已有标签，输出在 `dist/release/`。两种命令都不自动安装或发布；复用与回退见 [D009](decisions/D009-packaging.md)。
 
 ## 5. 核实版本与定位差异
 

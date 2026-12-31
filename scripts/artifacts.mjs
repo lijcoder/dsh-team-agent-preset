@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { integrity, readRuntime, root } from './runtime.mjs'
+import { integrity, readRuntime, root, versionTag } from './runtime.mjs'
 
 // Read only the fixed Team files to stdout. Never unpack a supplied path or run package code.
 export function readArchive(path, channel) {
@@ -39,7 +39,7 @@ export function readArchive(path, channel) {
     assert.equal(info.contentHash, runtime.contentHash, '构建摘要不符')
     if (info.runtimeHash !== undefined) assert.equal(info.runtimeHash, runtime.runtimeHash, '运行摘要不符')
     if (runtime.dev) assert.equal(info.snapshotVersion, info.version, '快照版本与记录不符')
-    else assert.equal(info.tag, `v${runtime.baseVersion}`, '标签与记录不符')
+    else assert.equal(info.tag, versionTag(runtime.baseVersion), '标签与记录不符')
     assert.ok(Number.isFinite(Date.parse(info.builtAt)), '构建时间无效')
   }
   return { ...runtime, info, path }

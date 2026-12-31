@@ -3,7 +3,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'n
 import { createRequire } from 'node:module'
 import { basename, join, resolve } from 'node:path'
 import { archives, newest, readArchive } from './artifacts.mjs'
-import { directoryReader, git, name, readRuntime, root, source } from './runtime.mjs'
+import { directoryReader, git, name, readRuntime, root, source, versionTag } from './runtime.mjs'
 
 const line = text => console.log(`  ${text}`)
 const short = hash => hash.slice(0, 12)
@@ -42,7 +42,8 @@ function checkHost() {
     const pkg = JSON.parse(readFileSync(anchor, 'utf8'))
     if (pkg.name !== '@deepseek-ai/dsh' || !pkg.version) throw new Error()
     const cli = createRequire(anchor)
-    const modules = ['@deepseek-ai/dsh-app-boot', '@deepseek-ai/cordis-plugin-loader', '@deepseek-ai/dsh-agent-preset']
+    const modules = ['@deepseek-ai/dsh-app-boot', '@deepseek-ai/cordis-plugin-loader', '@deepseek-ai/dsh-agent-preset',
+      '@deepseek-ai/dsh-tool-registry-ptc', '@deepseek-ai/schemastery']
     const missing = modules.filter(mod => {
       try { cli.resolve(mod); return false } catch { return true }
     })
@@ -62,7 +63,7 @@ function workspace() {
   line(`Git：${gitCommit?.slice(0, 10) ?? '提交未知'} · ${status}`)
   try {
     const local = readRuntime(read, { expectedName: name })
-    line(`基础版本 ${local.baseVersion} · Worker 协议 ${local.workerVersion ?? '旧版无独立协议'}`)
+    line(`基础版本 ${versionTag(local.baseVersion)} · Worker 协议 ${local.workerVersion ?? '旧版无独立协议'}`)
     line(`构建摘要 ${short(local.contentHash)} · 运行摘要 ${short(local.runtimeHash)}`)
     return local
   } catch (error) {
@@ -93,11 +94,11 @@ function builds(channel, local) {
     return
   }
   const latest = newest(verified)
-  line(`${label}：${verified.length}/${paths.length} 份校验通过 · 最新有效版本 ${latest.manifest.version}`)
+  line(`${label}：${verified.length}/${paths.length} 份校验通过 · 最新有效版本 ${versionTag(latest.manifest.version)}`)
   line(`  运行摘要 ${short(latest.runtimeHash)} · ${compare(latest, local)}`)
   if (dev && local && latest.runtimeHash !== local.runtimeHash) {
     const match = verified.find(item => item.runtimeHash === local.runtimeHash)
-    line(match ? `  匹配已有快照 ${match.manifest.version}` : '  当前源码尚无匹配快照，可运行 npm run pack:dev')
+    line(match ? `  匹配已有快照 ${versionTag(match.manifest.version)}` : '  当前源码尚无匹配快照，可运行 npm run pack:dev')
   }
   if (!dev) {
     let tag
@@ -153,7 +154,7 @@ function profile(installAnchor, local, latest) {
         continue
       }
       const item = readRuntime(directoryReader(dir), { expectedName: pkg })
-      line(`${id}：${selected ? '清单已选用' : '清单未选用'} · ${item.manifest.version} · 运行摘要 ${short(item.runtimeHash)} · ${compare(item, local)}`)
+      line(`${id}：${selected ? '清单已选用' : '清单未选用'} · ${versionTag(item.manifest.version)} · 运行摘要 ${short(item.runtimeHash)} · ${compare(item, local)}`)
       if (dir === root) line('  目录链接指向当前工作区，不是固定安装；日常使用建议改装固定包')
       else if (spec?.startsWith('link:')) line('  依赖声明为目录链接，不是固定归档')
       else if (/\.(?:tgz|tar\.gz)$/.test(spec)) line('  依赖声明为压缩包')

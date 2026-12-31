@@ -1,10 +1,28 @@
 {
   "name": "@lijcoder/dsh-team-agent-preset",
-  "version": "0.0.1-alpha.6",
+  "version": "v0.0.1-alpha.7",
   "private": true,
   "type": "module",
   "description": "Team mode for DSH: a Coordinator delegates work to PTC workers and maintains shared context.",
-  "files": ["presets/team.patch.yml", "prompts/team.prompt.md", "prompts/worker.protocol.md", "CHANGELOG.md"],
+  "files": [
+    "presets/team.patch.yml",
+    "plugins/ptc-tool-allowlist.mjs",
+    "plugins/prompt-section-suppress.mjs",
+    "prompts/team.prompt.md",
+    "prompts/worker.protocol.md",
+    "CHANGELOG.md"
+  ],
+  "engines": { "dsh": "^0.4.0-rc.2" },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-scope": "^0.4.0-rc.2",
+    "@deepseek-ai/dsh-tool-registry-ptc": "^0.4.0-rc.2",
+    "@deepseek-ai/schemastery": "~3.21.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-scope": { "optional": true },
+    "@deepseek-ai/dsh-tool-registry-ptc": { "optional": true },
+    "@deepseek-ai/schemastery": { "optional": true }
+  },
   "scripts": {
     "doctor": "node scripts/doctor.mjs",
     "diff:runtime": "node scripts/diff-runtime.mjs",

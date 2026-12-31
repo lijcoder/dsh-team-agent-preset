@@ -22,6 +22,15 @@
                   return fs.readFileSync(main, 'utf8').replace('__WORKER_PROTOCOL_PATH__', () => location);
                 })()
 
+          # 仅覆盖已确认不适用于协调者的独立工具说明，不修改工具或全局配置。
+          - id: prompt-section-suppress
+            name: '@lijcoder/dsh-team-agent-preset/plugins/prompt-section-suppress.mjs'
+            config:
+              sections:
+                - 'tool:pty'
+                - 'tool:pty-panel'
+                - 'tool:session-query'
+
           # 配置：进度与上下文
           - id: progress-updates
             name: '@deepseek-ai/dsh-progress-updates'
@@ -49,9 +58,31 @@
                   headChars: 4096
                   tailChars: 1024
 
-          # 工具：复用宿主 PTC 运行时，仅挂载协调所需工具
+          # 协调者的 PTC 绑定上限；缺少的可选工具不会被创建。
           - id: tool-registry-ptc
-            name: '@deepseek-ai/dsh-tool-registry-ptc'
+            name: '@lijcoder/dsh-team-agent-preset/plugins/ptc-tool-allowlist.mjs'
+            config:
+              allow:
+                - read
+                - read_image
+                - write
+                - edit
+                - team_task_create
+                - team_task_get
+                - team_task_list
+                - team_task_update
+                - timeline_tree
+                - timeline_tasks
+                - timeline_read
+                - timeline_pull
+                - timeline_reply
+                - subagent
+                - list_subagent_models
+                - list_agents
+                - send_message
+                - interrupt_agent
+                - ask_user_question
+                - present
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config:
@@ -61,7 +92,7 @@
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
-          # 成员控制同时注册 wait_agent，协调者不得调用。
+          # 保留发现、消息与中断；同插件注册的 wait_agent 不进入协调者 SDK。
           - id: tool-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
             config:

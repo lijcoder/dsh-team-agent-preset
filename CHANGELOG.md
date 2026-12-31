@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.0.1-alpha.7
+
+- Team 协调者改为在运行时按配置过滤 PTC 工具。只向 `run_code` 提供 20 项白名单中当前可用的绑定，清单外的新工具默认不可用。
+- 提供可复用的 `ptc-tool-allowlist` 插件。不同预设各自配置名单，Worker 继续使用原版 `ptc` 和协议 v1。
+- 只对 Team 协调者屏蔽 `tool:pty`、`tool:pty-panel`、`tool:session-query` 三段不适用的工具说明。其他说明、任务板和原版 Worker 不受影响。
+- 打包、诊断和版本对比同时识别白名单与提示段插件，兼容第六版及此前的开发快照。
+
 ## v0.0.1-alpha.6
 
 - Coordinator 改用宿主 PTC 运行时和 `run_code`，由提示词约束工具用途，不再使用原生注册器白名单。

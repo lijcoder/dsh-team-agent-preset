@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { devPatch, integrity, json, name, patch, readRuntime, root, source, validVersion } from './runtime.mjs'
+import { devPatch, integrity, json, name, patch, readRuntime, root, source, suppress, validVersion, versionTag } from './runtime.mjs'
 
 function snapshotVersion(base, time, shortHash) {
   const stamp = time.slice(0, 19).replace(/\D/g, '')
@@ -13,7 +13,7 @@ function snapshotVersion(base, time, shortHash) {
 }
 
 // Parse the generated overlay when a local CLI is available. Do not evaluate !!js from a tag.
-async function checkOverlay(file, dev) {
+async function checkOverlay(file, dev, pluginPaths) {
   if (!process.env.DSH_INSTALL_DIR) return
   const cli = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
   const url = pathToFileURL(cli.resolve('@deepseek-ai/dsh-app-boot'))
@@ -27,9 +27,26 @@ async function checkOverlay(file, dev) {
   assert.equal(row.id, `preset-${id}`)
   assert.equal(row.config.id, id)
   assert.equal(row.config.name, dev ? '团队模式（开发版）' : '团队模式')
+  const policyPath = pluginPaths.find(path => path !== suppress)
+  if (policyPath) {
+    const roots = row.config.plugins.filter(p => p.id === 'tool-registry-ptc')
+    assert.equal(roots.length, 1, '应恰有一个协调者 PTC 入口')
+    assert.equal(roots[0].name, `${name}${dev ? '-dev' : ''}/${policyPath}`, 'PTC 白名单插件入口不匹配')
+    const allow = roots[0].config?.allow
+    assert.ok(Array.isArray(allow) && allow.length > 0 && new Set(allow).size === allow.length &&
+      allow.every(n => typeof n === 'string' && n !== 'run_code' && /^[a-z][a-z0-9_]*$/.test(n)), '协调者白名单无效')
+  }
+  if (pluginPaths.includes(suppress)) {
+    const rows = row.config.plugins.filter(p => p.id === 'prompt-section-suppress')
+    assert.equal(rows.length, 1, '应恰有一个工具提示段屏蔽插件')
+    assert.equal(rows[0].name, `${name}${dev ? '-dev' : ''}/${suppress}`, '工具提示段插件入口不匹配')
+    const sections = rows[0].config?.sections
+    assert.ok(Array.isArray(sections) && sections.length > 0 && new Set(sections).size === sections.length &&
+      sections.every(id => typeof id === 'string' && /^tool:[a-z][a-z0-9_-]*$/.test(id)), '工具提示段名单无效')
+  }
 }
 
-async function npmPack(files, manifest) {
+async function npmPack(files, manifest, pluginPaths) {
   const parent = realpathSync(tmpdir())
   const dir = mkdtempSync(join(parent, 'team-pack-'))
   try {
@@ -37,7 +54,8 @@ async function npmPack(files, manifest) {
       mkdirSync(dirname(join(dir, file)), { recursive: true })
       writeFileSync(join(dir, file), content)
     }
-    await checkOverlay(join(dir, patch), manifest.name === `${name}-dev`)
+    for (const plugin of pluginPaths) execFileSync(process.execPath, ['--check', join(dir, plugin)], { stdio: 'pipe' })
+    await checkOverlay(join(dir, patch), manifest.name === `${name}-dev`, pluginPaths)
     const [pack] = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--offline'],
       { cwd: dir, encoding: 'utf8' }))
     assert.equal(pack.name, manifest.name)
@@ -56,9 +74,9 @@ async function npmPack(files, manifest) {
 async function build(channel, tag) {
   const dev = channel === 'dev'
   const { read, gitCommit, dirty } = source(tag)
-  const { raw, manifest, baseVersion, files, contentHash, runtimeHash } = readRuntime(read, { tag, expectedName: name })
+  const { raw, manifest, baseVersion, files, pluginPaths, contentHash, runtimeHash } = readRuntime(read, { tag, expectedName: name })
   const shortHash = contentHash.slice(0, 12)
-  if (dev) files[patch] = devPatch(files[patch])
+  if (dev) files[patch] = devPatch(files[patch], pluginPaths)
 
   const out = join(root, 'dist', channel)
   mkdirSync(out, { recursive: true })
@@ -79,7 +97,7 @@ async function build(channel, tag) {
     if (dev) assert.equal(previous.snapshotVersion, previous.version, '开发快照版本记录不一致')
     if (previous.runtimeHash !== undefined) assert.equal(previous.runtimeHash, runtimeHash, '运行摘要不符，拒绝覆盖')
     assert.equal(previous.integrity, integrity(readFileSync(archive)), '已有包完整性检查失败，拒绝覆盖')
-    console.log(`复用 ${previous.name}@${previous.version}`)
+    console.log(`复用 ${previous.name}@${versionTag(previous.version)}`)
   } else {
     const builtAt = new Date().toISOString()
     const version = versionAt(builtAt)
@@ -91,12 +109,12 @@ async function build(channel, tag) {
       files['README.md'] = `> 本包是团队模式（开发版） \`team-dev\`，快照 \`${version}\`。\n\n` + files['README.md']
     }
     files['package.json'] = dev ? json(manifest) : raw
-    const bytes = await npmPack(files, manifest)
+    const bytes = await npmPack(files, manifest, pluginPaths)
     const info = { ...identity, runtimeHash, version, gitCommit, dirty, builtAt, integrity: integrity(bytes) }
     if (dev) info.snapshotVersion = version
     writeFileSync(archive, bytes, { flag: 'wx' })
     writeFileSync(record, json(info), { flag: 'wx' })
-    console.log(`已生成 ${identity.name}@${version}`)
+    console.log(`已生成 ${identity.name}@${versionTag(version)}`)
   }
   console.log(`构建记录：${record}\n安装路径：${archive}`)
 }
@@ -106,7 +124,7 @@ const [channel, tag] = args
 try {
   if (!(channel === 'dev' && args.length === 1 || channel === 'release' && args.length === 2
     && tag.startsWith('v') && validVersion(tag.slice(1)))) {
-    throw new Error('用法：npm run pack:dev 或 npm run pack:release -- v0.0.1-alpha.6')
+    throw new Error('用法：npm run pack:dev 或 npm run pack:release -- v0.0.1-alpha.7')
   }
   await build(channel, tag)
 } catch (error) {

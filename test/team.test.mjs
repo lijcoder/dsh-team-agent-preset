@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { mount, profileLoader } from './profile.mjs'
 
 // Exercise the same package lookup, !!js evaluator and schemas as the DSH CLI.
 assert.ok(process.env.DSH_INSTALL_DIR, 'Set DSH_INSTALL_DIR to the installed DSH CLI package directory')
@@ -12,6 +13,7 @@ const cli = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
 const load = name => import(pathToFileURL(cli.resolve(name)).href)
 const { Context } = await load('@deepseek-ai/cordis')
 const { NativeToolRegistry } = await load('@deepseek-ai/dsh-tools/pipeline')
+const stockRegistry = await load('@deepseek-ai/dsh-tool-registry-ptc')
 const { loadOverlayPatches } = await load('@deepseek-ai/dsh-app-boot')
 const { interpolate } = await load('@deepseek-ai/cordis-plugin-loader')
 
@@ -39,7 +41,8 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
   assert.equal(pack.name, '@lijcoder/dsh-team-agent-preset')
   assert.deepEqual(pack.files.map(f => f.path).filter(p => /^(presets|prompts)\//.test(p)).sort(),
     ['presets/team.patch.yml', 'prompts/team.prompt.md', 'prompts/worker.protocol.md'])
-  const bundle = join(fixture, 'node_modules', pack.name)
+  const profile = join(fixture, 'profiles', 'isolated')
+  const bundle = join(profile, 'node_modules', pack.name)
   mkdirSync(bundle, { recursive: true })
   execFileSync('tar', ['-xzf', join(fixture, pack.filename), '--strip-components=1', '-C', bundle])
   const manifest = JSON.parse(readFileSync(join(bundle, 'package.json'), 'utf8'))
@@ -49,14 +52,15 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
   const [preset] = layers[0].insert
   assert.equal(preset.id, 'preset-team')
   assert.equal(preset.name, '@deepseek-ai/dsh-agent-preset')
-  const baseUrl = pathToFileURL(join(fixture, 'cordis.yml')).href
+  const baseUrl = pathToFileURL(join(profile, 'cordis.yml')).href
+  const loadPlugin = await profileLoader(t, profile)
   const plugins = new Map()
   async function check(row) {
     if (row.group) {
       for (const child of row.config) await check(child)
       return
     }
-    const mod = await load(row.name)
+    const mod = await loadPlugin(row.name)
     const schema = mod.Config ?? mod.default?.Config
     // Progress guidance and the manual compact command have no configuration schema.
     if (!schema) assert.equal(row.config, undefined, row.id)
@@ -96,13 +100,13 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
     const { default: Files } = await load('@deepseek-ai/dsh-fs-local')
     const ctx = new Context()
     t.after(() => ctx.fiber.dispose())
-    await ctx.use(Files, { cwd: workspace })
+    await mount(ctx, Files, { cwd: workspace })
     const host = new NativeToolRegistry()
     ctx.provide('tools', host)
     ctx.provide('workingDirectory', { ensure: () => workspace })
     ctx.provide('systemPrompt', { section() {}, getSectionOrder: () => 0 })
     const files = ptcPreset.config.plugins.find(row => row.id === 'tool-fs')
-    await ctx.use(await load(files.name), files.config ?? {})
+    await mount(ctx, await load(files.name), files.config ?? {})
     const { PtcToolRegistry } = await load(ptcRoot.name)
     const worker = new PtcToolRegistry(ctx, { name: 'run_code', config: ptcRoot.config })
     worker.include(host)
@@ -113,13 +117,16 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
   })
 
   // These checks protect the packaged instructions, not model compliance or runtime permissions.
-  await t.test('the coordinator lists exactly the approved SDK bindings, not every visible host tool', () => {
-    const list = prompt.split(/\r?\n\s*\r?\n/).find(block => block.includes('`team_task_create`'))
-    assert.ok(list, 'missing coordinator tool list')
-    const names = [...list.matchAll(/`([^`]+)`/g)].map(match => match[1])
-    assert.deepEqual(names.sort(), [...coordinationTools, ...boardTools, ...timelineTools].sort())
-    assert.match(prompt, /仅适用于协调者.*`run_code`/)
-    assert.match(prompt, /禁止调用清单外.*`wait_agent`.*`terminal_\*`.*`user_terminal_\*`.*`session_\*`/)
+  await t.test('the allowlist comes from preset config; the prompt retains the Node and permission boundary', () => {
+    const { mod, config } = plugins.get('tool-registry-ptc')
+    assert.equal(mod.name, 'ptc-tool-allowlist')
+    assert.deepEqual([...config.allow].sort(), [...coordinationTools, ...boardTools, ...timelineTools].sort())
+    assert.throws(() => mod.Config({}))
+    for (const allow of [[], ['run_code'], ['read', 'read'], ['*']]) {
+      assert.throws(() => mod.apply({}, { allow }), /ptc-tool-allowlist/)
+    }
+    assert.match(prompt, /仅适用于协调者.*`run_code`.*SDK/)
+    assert.doesNotMatch(prompt, /`wait_agent`|`terminal_\*`|`session_\*`/)
     assert.match(prompt, /Node API.*管理工作.*不得.*绕过/)
   })
 
@@ -194,7 +201,9 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
 
   const registry = plugins.get('tool-registry-ptc')
   await t.test('the coordinator uses the stock PTC registry and host runtime with a reduced tool set', () => {
-    assert.deepEqual(config.plugins.find(row => row.id === 'tool-registry-ptc'), ptcRoot)
+    const row = config.plugins.find(row => row.id === 'tool-registry-ptc')
+    assert.equal(row.name, `${pack.name}/plugins/ptc-tool-allowlist.mjs`)
+    assert.deepEqual(registry.mod.inject, stockRegistry.inject)
     assert.ok(!plugins.has('ptc-runtime'))
     assert.ok(!config.plugins.some(row => row.isolate?.ptcRuntime))
     assert.ok(!plugins.has('tool-registry-native'))
@@ -204,7 +213,7 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
 
   await t.test('the PTC lead and stock PTC members share the live board rules', t => checkBoard(t, registry))
 
-  await t.test('the lead exposes only run_code; host and bundled tools remain subject to the prompt', async t => {
+  await t.test('the lead exposes only run_code and filters live tools, including late host additions', async t => {
     const tools = new NativeToolRegistry()
     const coordinator = mountCoordinator(t, registry, tools)
     const provider = { name: 'spawn', continuable: true, capabilities: { agentPreset: true, depthLimit: true, agentOptions: true } }
@@ -240,11 +249,12 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
     }
     assert.deepEqual(coordinator.getAll().map(tool => tool.name), ['run_code'])
     const bindings = () => coordinator.bindings().map(tool => tool.name).sort()
-    assert.deepEqual(bindings(), [...coordinationTools, 'wait_agent'].sort())
-    // The stock registry has no per-tool allowlist. A newly added host binding stays visible.
-    for (const name of ['terminal_open', 'user_terminal_read', 'session_search']) {
+    assert.ok(coordinator instanceof stockRegistry.PtcToolRegistry)
+    assert.ok(tools.get('wait_agent'))
+    assert.deepEqual(bindings(), [...coordinationTools].sort())
+    for (const name of ['terminal_open', 'user_terminal_read', 'session_search', 'future_host_tool']) {
       const remove = tools.register({ ...tools.get('list_agents'), name })
-      assert.ok(bindings().includes(name))
+      assert.ok(!bindings().includes(name))
       assert.equal(coordinator.get(name), undefined)
       remove()
       assert.ok(!bindings().includes(name))
@@ -391,11 +401,11 @@ async function checkBoard(t, registry) {
     rootOf: () => lead, namesOf: agent => ({ self: agent.id }), resolveName: async (_, name) => name,
     listDescendants: async () => members.map(({ id }) => ({ mode: 'continuable', id, path: id })),
   })
-  await ctx.use(TeamService)
+  await mount(ctx, TeamService)
   const host = new NativeToolRegistry()
   ctx.provide('tools', host)
   ctx.provide('systemPrompt', { section() {}, getSectionOrder: () => 0 })
-  await ctx.use(teamTools)
+  await mount(ctx, teamTools)
   const coordinator = mountCoordinator(t, registry, host)
   const ptc = new PtcToolRegistry(ctx, { name: 'run_code', config: ptcRoot.config })
   ptc.include(host)
