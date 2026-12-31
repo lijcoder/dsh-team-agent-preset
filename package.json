@@ -5,7 +5,17 @@
   "type": "module",
   "description": "Team mode for DSH: a Coordinator delegates work to PTC workers and maintains shared context.",
   "files": ["presets/team.patch.yml", "prompts/team.prompt.md", "prompts/worker.protocol.md", "CHANGELOG.md"],
-  "scripts": { "test": "node --test test/team.test.mjs" },
+  "scripts": {
+    "doctor": "node scripts/doctor.mjs",
+    "diff:runtime": "node scripts/diff-runtime.mjs",
+    "check:docs": "node scripts/check-docs.mjs",
+    "check": "npm run check:docs && npm test",
+    "hooks:install": "node scripts/install-hooks.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:pack": "node --test test/pack.test.mjs",
+    "pack:dev": "node scripts/pack.mjs dev",
+    "pack:release": "node scripts/pack.mjs release"
+  },
   "dsh": {
     "bundle": {
       "patch": "./presets/team.patch.yml"
