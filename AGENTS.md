@@ -12,7 +12,7 @@
 
 ## 改动前后
 
-- 排查版本先在本仓库用 `npm run doctor` 只读核对构建与安装来源；用 `npm run diff:runtime -- <左侧> <右侧>` 对比运行内容。不以磁盘文件或包版本推断当前会话已加载。
+- 排查版本先在本仓库用 `npm run doctor` 只读核对构建与安装来源；用 `npm run diff:runtime -- <左侧> <右侧>` 对比运行内容。用 `npm run session:version -- <导出包>` 核对[历史指纹](docs/decisions/D014-session-fingerprint.md)，不以当前安装或时间倒推。
 - 维护优先用原版 `ptc`。按问题归因：协调判断看 [Team](prompts/team.prompt.md)，执行交接看 [Worker](prompts/worker.protocol.md)，协调者工具清单看[配置](presets/team.patch.yml)，绑定过滤看[通用白名单插件](plugins/ptc-tool-allowlist.mjs)，宿主独立工具说明看[提示段插件](plugins/prompt-section-suppress.mjs)。这些是被维护的产物，不是本会话角色。项目特有流程留给业务项目。
 - 先说明要省掉哪一步人工协调、如何复现、哪些质量和授权边界不能退化。不要仅凭一次模型输出追加规则。改变既有取舍前，提出证据和替代方案，等用户确认。
 - 资料变更运行 `npm run check:docs`。提交钩子只检查暂存区，手动复查用 `npm run check:docs -- --staged`。新检出运行一次 `npm run hooks:install` 启用，勿覆盖已有钩子。

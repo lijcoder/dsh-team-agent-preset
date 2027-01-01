@@ -50,6 +50,27 @@ export function validVersion(value) {
   return match && (!match[4] || match[4].split('.').every(id => id && !/^0\d+$/.test(id)))
 }
 
+// A reserved first line in the installed persona, not an instruction or a new runtime module.
+export const marker = '[Team Preset] '
+export const unbuilt = marker + 'channel=source'
+export const snapshotPattern = /^(.*)[.-]dev\.\d{14}\.h([a-f0-9]{12})$/
+
+export function fingerprintLine(manifest, contentHash, runtimeHash, workerVersion) {
+  const dev = manifest.name === `${name}-dev`
+  return `${marker}preset=${dev ? 'team-dev' : 'team'} version=${versionTag(manifest.version)}` +
+    ` channel=${dev ? 'dev' : 'release'} build=${contentHash.slice(0, 12)} runtime=${runtimeHash.slice(0, 12)}` +
+    ` workerProtocol=${workerVersion}`
+}
+
+// Only reverse the fixed slot. An unrelated prompt edit must always affect both hashes.
+function splitFingerprint(text) {
+  if (!text?.includes('[Team Preset]')) return {}
+  const slot = /^([^\r\n]+)\r?\n\r?\n/.exec(text)
+  assert.ok(slot?.[1].startsWith(marker) && text.split('[Team Preset]').length === 2,
+    '版本指纹必须唯一，位于协调者首行并与正文空一行')
+  return { fingerprint: slot[1], body: text.slice(slot[0].length) }
+}
+
 export function git(...args) {
   return execFileSync('git', ['--no-optional-locks', '--no-replace-objects', ...args],
     { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
@@ -130,7 +151,7 @@ export function readRuntime(read, { tag, expectedName } = {}) {
   assert.ok(dev || manifest.name === name, '不是 Team Preset 包')
   if (expectedName) assert.equal(manifest.name, expectedName, '预设包名与来源不一致')
   const version = manifest.version
-  const snapshot = dev && version.match(/^(.*)[.-]dev\.\d{14}\.h([a-f0-9]{12})$/)
+  const snapshot = dev && version.match(snapshotPattern)
   const baseVersion = dev ? snapshot?.[1] : version
   assert.ok(typeof baseVersion === 'string' && validVersion(baseVersion.replace(/^v/, '')), '基础版本号无效')
   if (tag) assert.equal(tag, versionTag(baseVersion), `标签 ${tag} 与包版本 ${baseVersion} 不一致`)
@@ -160,16 +181,24 @@ export function readRuntime(read, { tag, expectedName } = {}) {
   settings.name = name
   settings.version = baseVersion
   // Hash the same display variant on both channels. No locales means the original key is preserved.
-  const contentHash = digest([settings, { ...files, ...snapshots }])
-  // Normalize manifest metadata separately; never rewrite the prompt or protocol text.
+  // A new slot invalidates the pre-fingerprint snapshot. Its generated values never hash themselves.
+  const { fingerprint, body } = splitFingerprint(files[prompt])
+  const buildFiles = { ...files, ...snapshots }
+  if (fingerprint) buildFiles[prompt] = unbuilt + files[prompt].slice(fingerprint.length)
+  const contentHash = digest([settings, buildFiles])
+  // Compare only the instructions, including all whitespace outside the reserved first line.
   const metadata = new Set(['version', 'author', 'license', 'repository', 'homepage', 'keywords', 'bugs', 'private'])
   // These pass-through exports only surface files that were already directly addressable.
   if (locales.length && Object.entries(settings.exports).every(([key, target]) => key === target)) metadata.add('exports')
   const keys = Object.keys(settings).filter(key => !metadata.has(key)).sort()
   const config = Object.fromEntries(keys.map(key => [key, settings[key]]))
   const comparable = { 'package.json': json(config), ...files }
+  if (fingerprint) comparable[prompt] = body
   const runtimeHash = digest(comparable)
+  if (fingerprint && fingerprint !== unbuilt) {
+    assert.equal(fingerprint, fingerprintLine(manifest, contentHash, runtimeHash, workerVersion), '包内版本指纹与内容不符')
+  }
   return { raw, manifest, baseVersion, files: { ...files, ...originals }, snapshots, pluginPaths,
-    contentHash, comparable, runtimeHash, workerVersion, dev,
+    contentHash, comparable, runtimeHash, workerVersion, dev, fingerprint,
     snapshotMatches: !dev || snapshot[2] === contentHash.slice(0, 12) }
 }

@@ -3,7 +3,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'n
 import { createRequire } from 'node:module'
 import { basename, join, resolve } from 'node:path'
 import { archives, newest, readArchive } from './artifacts.mjs'
-import { directoryReader, git, name, readRuntime, root, source, versionTag } from './runtime.mjs'
+import { directoryReader, git, name, readRuntime, root, source, unbuilt, versionTag } from './runtime.mjs'
 
 const line = text => console.log(`  ${text}`)
 const short = hash => hash.slice(0, 12)
@@ -96,8 +96,9 @@ function builds(channel, local) {
   const latest = newest(verified)
   line(`${label}：${verified.length}/${paths.length} 份校验通过 · 最新有效版本 ${versionTag(latest.manifest.version)}`)
   line(`  运行摘要 ${short(latest.runtimeHash)} · ${compare(latest, local)}`)
-  if (dev && local && latest.runtimeHash !== local.runtimeHash) {
-    const match = verified.find(item => item.runtimeHash === local.runtimeHash)
+  line(`  会话指纹：${latest.fingerprint ?? '该归档未提供'}`)
+  if (dev && local && latest.contentHash !== local.contentHash) {
+    const match = verified.find(item => item.contentHash === local.contentHash)
     line(match ? `  匹配已有快照 ${versionTag(match.manifest.version)}` : '  当前源码尚无匹配快照，可运行 npm run pack:dev')
   }
   if (!dev) {
@@ -155,6 +156,7 @@ function profile(installAnchor, local, latest) {
       }
       const item = readRuntime(directoryReader(dir), { expectedName: pkg })
       line(`${id}：${selected ? '清单已选用' : '清单未选用'} · ${versionTag(item.manifest.version)} · 运行摘要 ${short(item.runtimeHash)} · ${compare(item, local)}`)
+      line(`  会话指纹：${item.fingerprint === unbuilt ? '未打包，不标发布版本' : item.fingerprint ?? '此包未提供'}`)
       if (dir === root) line('  目录链接指向当前工作区，不是固定安装；日常使用建议改装固定包')
       else if (spec?.startsWith('link:')) line('  依赖声明为目录链接，不是固定归档')
       else if (/\.(?:tgz|tar\.gz)$/.test(spec)) line('  依赖声明为压缩包')

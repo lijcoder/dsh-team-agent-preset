@@ -48,7 +48,7 @@ DSH 加载组合包
 
 使用原版 `ptc` 在源码仓库维护。已验证环境见[当前状态](STATUS.md)。PTC 和配置解析依赖由 DSH 提供，不在工作区另装副本。文档检查只需 Node.js，提交钩子还需要 Git。完整回归需要 npm、tar、支持 `git hook run` 的 Git、对应本地标签，以及能加载宿主模块的 DSH CLI 包目录。
 
-**版本约定。** 本项目的包版本和 Git 标签都用一个 `v` 前缀，例如 `v0.0.1-alpha.8`。开发快照沿用该前缀；读取旧标签或归档时兼容不带 `v` 的清单，保留原始内容和校验值。DSH 依赖按最近发布的 RC 及其实际配套包选取：当前使用 PTC `^0.4.0-rc.2` 和 Schemastery `~3.21.0`。兼容范围不改变本机运行的宿主版本。
+**版本约定。** 本项目的包版本和 Git 标签都用一个 `v` 前缀，例如 `v0.0.1-alpha.9`。开发快照沿用该前缀；读取旧标签或归档时兼容不带 `v` 的清单，保留原始内容和校验值。DSH 依赖按最近发布的 RC 及其实际配套包选取：当前使用 PTC `^0.4.0-rc.2` 和 Schemastery `~3.21.0`。兼容范围不改变本机运行的宿主版本。
 
 ```sh
 # 新检出在仓库根执行一次；只设置当前仓库，不覆盖其他钩子
@@ -83,7 +83,7 @@ npm run test:pack   # 只排查打包时可单独运行
 
 1. 修改源码和相应回归，运行 `npm run check`。用 `npm run pack:dev` 冻结工作区；这一步不要求提交，也不会额外运行提交钩子。
 2. 从 `dist/dev/` 取安装包，按[使用指南](../README.md)在获准的环境中更新 `team-dev`，新建会话，记下快照版本。开发包切换包名、加载项 ID、预设 ID 和显示名，并改写模板、协议及内部插件的包自引用，避免误读固定包。
-3. 准备固定版本时，用 `npm run pack:release -- v0.0.1-alpha.8` 这样的命令读取已有标签，输出在 `dist/release/`。两种命令都不自动安装或发布；复用与回退见 [D009](decisions/D009-packaging.md)。
+3. 准备固定版本时，用 `npm run pack:release -- v0.0.1-alpha.9` 这样的命令读取已有标签，输出在 `dist/release/`。两种命令都不自动安装或发布；复用与回退见 [D009](decisions/D009-packaging.md)。
 
 **插件卡片。** 包根的[英文入口](../locale/en.json)和[中文资源](../locale/zh.json)提供 `meta.title`、`meta.description`。开发包自动给标题加开发版后缀，不在源文案里重复添加。仅组合包有展示信息；会话选择器仍读预设配置。文案参与快照复用判断，不计入运行摘要。已有标签只打包当时的文件。
 
@@ -93,6 +93,7 @@ npm run test:pack   # 只排查打包时可单独运行
 
 ```sh
 npm run doctor                                     # 环境、门禁、源码、归档、安装证据
+npm run session:version -- /path/to/session.zip    # 导出日志中协调者指纹的变化点
 npm run diff:runtime                               # 最近生成的开发快照 → 当前工作区
 npm run diff:runtime -- release dev --stat          # 最近固定包 → 最近开发快照，只看摘要
 npm run diff:runtime -- v0.0.1-alpha.6 worktree     # 指定本地标签 → 包括未暂存修改的工作区
@@ -105,6 +106,6 @@ npm run diff:runtime -- h709d2189e881 release --exit-code
 
 默认输出各部分变化和逐行差异；加 `--exit-code` 时相同返回 0、有差异返回 1，输入或核验失败返回 2。通道查询校验同目录构建记录；单独指定无记录的包时会提示无法验证完整性。检查旧包不会回写记录。
 
-**看对摘要。** `contentHash` 定位构建，`runtimeHash` 用于跨版本比较，`integrity` 核对归档字节。只改版本号或开发通道身份不计运行差异。配置及提示词逐字比较，不推断行为。见 [D011](decisions/D011-runtime-checks.md) 和[工具回归](../test/runtime.test.mjs)。
+**看对摘要。** `contentHash` 定位构建，`runtimeHash` 用于跨版本比较，`integrity` 核对归档字节。版本号、通道身份及[指纹首行](decisions/D014-session-fingerprint.md)不计运行差异。配置与指令正文逐字比较，不推断行为。见 [D011](decisions/D011-runtime-checks.md) 和[工具回归](../test/runtime.test.mjs)。
 
 [维护指南](../AGENTS.md) · [当前状态](STATUS.md) · [设计取舍](decisions/README.md)

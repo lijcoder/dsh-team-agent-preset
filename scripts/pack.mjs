@@ -5,7 +5,9 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { devPatch, integrity, json, name, patch, readRuntime, root, source, suppress, validVersion, versionTag } from './runtime.mjs'
+import { readArchive } from './artifacts.mjs'
+import { devPatch, fingerprintLine, integrity, json, name, patch, prompt, readRuntime, root, source,
+  suppress, unbuilt, validVersion, versionTag } from './runtime.mjs'
 
 function snapshotVersion(base, time, shortHash) {
   const stamp = time.slice(0, 19).replace(/\D/g, '')
@@ -74,8 +76,10 @@ async function npmPack(files, manifest, pluginPaths) {
 async function build(channel, tag) {
   const dev = channel === 'dev'
   const { read, gitCommit, dirty } = source(tag)
-  const { raw, manifest, baseVersion, files, snapshots, pluginPaths, contentHash, runtimeHash } =
+  const { raw, manifest, baseVersion, files, snapshots, pluginPaths, contentHash, runtimeHash, workerVersion, fingerprint } =
     readRuntime(read, { tag, expectedName: name })
+  // Old release tags have no slot. Never backfill their prompts or freeze a copied package as new source.
+  if (dev || fingerprint) assert.equal(fingerprint, unbuilt, '源码必须保留未打包的版本指纹占位行')
   const shortHash = contentHash.slice(0, 12)
   if (dev) files[patch] = devPatch(files[patch], pluginPaths)
 
@@ -90,14 +94,14 @@ async function build(channel, tag) {
   const versionAt = time => dev ? snapshotVersion(baseVersion, time, shortHash) : baseVersion
   if (existsSync(archive) || existsSync(record)) {
     assert.ok(existsSync(archive) && existsSync(record), '产物或构建记录缺失，拒绝覆盖')
-    const previous = JSON.parse(readFileSync(record, 'utf8'))
+    // The sidecar checksum alone cannot establish that the package contains the promised stamp.
+    const { info: previous, fingerprint: recorded, runtimeHash: actual } = readArchive(archive, channel)
     for (const [key, value] of Object.entries(identity)) {
       assert.equal(previous[key], value, `${key} 不匹配，拒绝覆盖已有产物`)
     }
     assert.equal(previous.version, versionAt(previous.builtAt), '已有产物版本不符，拒绝覆盖')
-    if (dev) assert.equal(previous.snapshotVersion, previous.version, '开发快照版本记录不一致')
-    if (previous.runtimeHash !== undefined) assert.equal(previous.runtimeHash, runtimeHash, '运行摘要不符，拒绝覆盖')
-    assert.equal(previous.integrity, integrity(readFileSync(archive)), '已有包完整性检查失败，拒绝覆盖')
+    assert.equal(actual, runtimeHash, '运行摘要不符，拒绝覆盖')
+    if (fingerprint) assert.ok(recorded, '归档中缺少版本指纹，拒绝复用')
     console.log(`复用 ${previous.name}@${versionTag(previous.version)}`)
   } else {
     const builtAt = new Date().toISOString()
@@ -109,6 +113,10 @@ async function build(channel, tag) {
       manifest.version = version
       Object.assign(files, snapshots)
       files['README.md'] = `> 本包是团队模式（开发版） \`team-dev\`，快照 \`${version}\`。\n\n` + files['README.md']
+    }
+    if (fingerprint) {
+      const line = fingerprintLine(manifest, contentHash, runtimeHash, workerVersion)
+      files[prompt] = line + files[prompt].slice(unbuilt.length)
     }
     files['package.json'] = dev ? json(manifest) : raw
     const bytes = await npmPack(files, manifest, pluginPaths)
@@ -126,7 +134,7 @@ const [channel, tag] = args
 try {
   if (!(channel === 'dev' && args.length === 1 || channel === 'release' && args.length === 2
     && tag.startsWith('v') && validVersion(tag.slice(1)))) {
-    throw new Error('用法：npm run pack:dev 或 npm run pack:release -- v0.0.1-alpha.8')
+    throw new Error('用法：npm run pack:dev 或 npm run pack:release -- v0.0.1-alpha.9')
   }
   await build(channel, tag)
 } catch (error) {

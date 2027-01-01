@@ -4,18 +4,19 @@
 
 ## 已知状态
 
-- **当前源码**：`v0.0.1-alpha.8`，Worker 协议 `v1`。[第八版变更](../CHANGELOG.md)新增中英文展示信息，工具与提示行为同第七版。标签和归档不代表已安装、切换或推送。
+- **当前基线**：`v0.0.1-alpha.9`，Worker 协议 `v1`。[第九版](../CHANGELOG.md)为协调者加入[会话指纹](decisions/D014-session-fingerprint.md)。第八版固定包及更早版本不含指纹。
 - **工具与提示**：[D012](decisions/D012-ptc-allowlist.md) 只向协调者提供[配置](../presets/team.patch.yml)里当前可用的工具；[D013](decisions/D013-prompt-sections.md) 仅在 Team 预设覆盖终端、终端面板、会话检索的三段说明。Worker 仍用原版 `ptc`。
-- **本地打包**：[双通道](decisions/D009-packaging.md) 将模板、协议和两个插件分别解析到各自的包。用 `npm run pack:release -- v0.0.1-alpha.8` 获取本地固定包，用 `npm run pack:dev` 创建或复用快照。
+- **本地打包**：[双通道](decisions/D009-packaging.md) 将模板、协议和两个插件分别解析到各自的包。用 `npm run pack:release -- v0.0.1-alpha.9` 获取本地固定包，用 `npm run pack:dev` 创建或复用快照。
 - **文档门禁**：[工作区检查](../scripts/check-docs.mjs)与[提交钩子](../.githooks/pre-commit)共用规则，提交时只检查暂存快照。篇幅超限直接失败。本地已启用并验证，其他检出按[架构与开发指南](ARCHITECTURE.md)启用。
 - **版本核对**：[诊断](../scripts/doctor.mjs)与[运行差异](../scripts/diff-runtime.mjs)只读。`npm run doctor` 查看环境、归档和磁盘安装来源；`npm run diff:runtime -- release dev` 对比两个通道最近生成的包。目录链接不是固定安装，磁盘状态不能证明会话实际生效。详见 [D011](decisions/D011-runtime-checks.md)。
-- **离线验证**：2026-12-31，npm 发布版 DSH `0.4.0-rc.2` 和本机 `0.4.1-alpha.1`、Node `24.21.0`、npm `11.19.0`、Git `2.55.0`。`npm run check` 检查 22 份文档；[作用域与白名单](../test/allowlist.test.mjs)、[预设](../test/team.test.mjs)、[打包](../test/pack.test.mjs)、[指令加载](../test/instructions.test.mjs)、[文档工具](../test/check-docs.test.mjs)及[诊断与差异](../test/runtime.test.mjs)两套环境各 49 项通过，未跳过。
-- **展示信息**：仅预设组合包有[中文](../locale/zh.json)和[英文](../locale/en.json)名称与简介。宿主读到了当前链接的「团队模式」和新快照 `hd1c89f836fd0` 的「团队模式（开发版）」。第八版标签与固定归档含语言资源，运行摘要与第七版相同（`f61cd1ed22d1`）；未更新真实安装或验证 Web 页面。
+- **离线验证**：2027-01-01，DSH `0.4.0-rc.2` 和 `0.4.1-alpha.1`，Node `24.21.0`、npm `11.19.0`、Git `2.55.0`。`npm run check` 检查 23 份文档；[作用域与白名单](../test/allowlist.test.mjs)、[预设](../test/team.test.mjs)、[打包](../test/pack.test.mjs)、[历史指纹](../test/session-version.test.mjs)、[指令加载](../test/instructions.test.mjs)、[文档工具](../test/check-docs.test.mjs)及[诊断与差异](../test/runtime.test.mjs)两套宿主各 57 项通过，未跳过。
+- **指纹验证**：第九版运行摘要 `f61cd1ed22d1` 与第八版一致（排除指纹等元数据）。临时固定包与开发构建均经宿主内存会话回读；先行快照 `h6ee137d6da42` 的系统消息用 JSONL、ZIP 回读均匹配归档。
+- **使用边界**：标签和本地归档不代表线上已切换。此前第八版加载问题未取得线上错误原文，本版未针对该现象修复；不据隔离回归推断在用实例正常。
 - **交接入口**：新会话先读[目标与愿景](VISION.md)和本页，操作说明见[项目首页](../README.md)。离线验证不代表模型会遵守规则。
 
 ## 下一步
 
-先用 `npm run doctor` 核对安装来源；目录链接不是固定安装。获准后按[安装步骤](../README.md)更新预设，在新的 Team 根会话检查三段文字和 SDK，另用原版 `ptc` 作对照。历史会话中的文字不会被追溯删除。
+获准后按[使用说明](../README.md)安装第九版固定包，新建 `team` 根会话。用 `/export` 下载日志后，在维护仓库运行 `npm run session:version -- <导出包>` 核对版本、事件序号和归档；无标记时不按日期或当前版本倒推。
 
 等用户提供并确认真实需求或复现问题后，再确定评测输入、验收标准、环境和预算。不默认启动真实评测、安装预设或修改宿主设置。
 

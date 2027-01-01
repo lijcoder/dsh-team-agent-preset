@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { integrity, readRuntime, root, versionTag } from './runtime.mjs'
+import { integrity, readRuntime, root, unbuilt, versionTag } from './runtime.mjs'
 
 // Read only the fixed Team files to stdout. Never unpack a supplied path or run package code.
 export function readArchive(path, channel) {
@@ -29,6 +29,8 @@ export function readArchive(path, channel) {
   })
   const expected = ['package.json', 'README.md', ...runtime.manifest.files].map(f => `package/${f}`)
   assert.ok(entries.length === expected.length && expected.every(file => entries.includes(file)), '归档清单不符')
+  // A plain npm pack of the checkout can still be compared, but is not a channel build.
+  if (info || runtime.dev) assert.notEqual(runtime.fingerprint, unbuilt, '归档中仍有未生成的版本指纹')
   assert.ok(runtime.snapshotMatches, '开发快照版本与内容摘要不符')
   if (info) {
     assert.equal(info.channel, runtime.dev ? 'dev' : 'release', '构建通道不符')

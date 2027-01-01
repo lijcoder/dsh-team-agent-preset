@@ -28,8 +28,8 @@
 在带有下列命令的工作区使用 Node.js 和 npm，固定版另需 Git 和对应的本地标签。**不必切到标签所在版本**。打包时会检查包内容和预设引用；若已设置 `DSH_INSTALL_DIR`，还会用该 CLI 包目录中的加载器预检新包配置。
 
 ```sh
-# 固定第八版，只读取对应的本地 Git 标签
-npm run pack:release -- v0.0.1-alpha.8
+# 固定第九版，只读取对应的本地 Git 标签
+npm run pack:release -- v0.0.1-alpha.9
 
 # 冻结当前工作区，包含未暂存的预设、提示词和协议改动
 npm run pack:dev
@@ -44,6 +44,16 @@ npm run pack:dev
 仅做目录调试时，若有 `dsh` 和 `pnpm`，可在源码根目录执行 `dsh plugin --profile web add .`。`.` 是交给 pnpm 的当前目录，不指定 Git 版本，不能代替固定包。
 
 在源码仓库排查版本时，`npm run doctor` 会核对源码、归档和可读取的 DSH 安装信息。`npm run diff:runtime -- release dev` 比较最近生成的固定包与开发快照，`npm run diff:runtime` 比较开发快照与当前工作区。两条命令都不安装或切换预设。
+
+### 查询某次会话用过的版本
+
+在 DSH Web 的目标会话输入 `/export` 下载日志。在本仓库运行（ZIP 需 `unzip`，也可传解压后的根 `session.v4.jsonl`）：
+
+```sh
+npm run session:version -- "/path/to/session.zip"
+```
+
+只读根会话，按事件序号列出协调者指纹变化并核对本地归档。旧包（含第八版）、源码安装或未记录指纹的区间不能确认发行版本。只换安装不会改写历史。`/export` 可能包含聊天、附件及成员记录，建议在本地检查，只分享命令结果。复制为 Markdown 不含系统消息。
 
 ## 快速开始
 

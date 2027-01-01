@@ -45,6 +45,16 @@ function fixture(t, withTags = false) {
   return { cwd, env, file, run, pack, diff }
 }
 
+test('a plain npm tarball is comparable without a sidecar, not a recorded release', t => {
+  const { cwd, file, diff, env } = fixture(t)
+  const result = spawnSync('npm', ['pack', '--ignore-scripts', '--offline', '--json'], { cwd, env, encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  const [raw] = JSON.parse(result.stdout)
+  const output = diff([file(raw.filename), 'worktree', '--exit-code'])
+  assert.match(output, /源码包，未生成版本指纹/)
+  assert.match(output, /运行内容一致/)
+})
+
 test('changing just the card refreshes its snapshot, not the runtime or its comparison', t => {
   const { file, pack, diff, run } = fixture(t)
   const first = pack()

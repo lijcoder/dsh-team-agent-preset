@@ -1,6 +1,6 @@
 {
   "name": "@lijcoder/dsh-team-agent-preset",
-  "version": "v0.0.1-alpha.8",
+  "version": "v0.0.1-alpha.9",
   "private": true,
   "type": "module",
   "description": "Team mode for DSH: a Coordinator delegates work to PTC workers and maintains shared context.",
@@ -34,6 +34,7 @@
   },
   "scripts": {
     "doctor": "node scripts/doctor.mjs",
+    "session:version": "node scripts/session-version.mjs",
     "diff:runtime": "node scripts/diff-runtime.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check": "npm run check:docs && npm test",

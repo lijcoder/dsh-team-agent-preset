@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { archives, newest, readArchive } from './artifacts.mjs'
-import { legacy, legacyPolicy, name, patch, policy, prompt, protocol, readRuntime, source, suppress, versionTag } from './runtime.mjs'
+import { legacy, legacyPolicy, name, patch, policy, prompt, protocol, readRuntime, source, suppress, unbuilt, versionTag } from './runtime.mjs'
 
 const help = [
   '用法：npm run diff:runtime -- [左侧] [右侧] [--stat] [--exit-code]',
@@ -33,7 +33,8 @@ function input(spec) {
 
 function describe(item) {
   const label = item.path ? basename(item.path) : item.tag ? 'Git 标签' : '工作区'
-  const origin = item.path && !item.info ? '（无构建记录，未核对完整性）' : ''
+  const origin = item.path && item.fingerprint === unbuilt ? '（源码包，未生成版本指纹）'
+    : item.path && !item.info ? '（无构建记录，未核对完整性）' : ''
   return `${label}${origin}  ${versionTag(item.manifest.version)}  运行摘要 ${item.runtimeHash.slice(0, 12)}`
 }
 
@@ -80,7 +81,7 @@ function main(args) {
     console.log(`  ${label}：${result}`)
   }
   const same = a.runtimeHash === b.runtimeHash
-  console.log(`运行内容${same ? '一致' : '有差异'}（已排除版本号、开发通道身份和维护资料）`)
+  console.log(`运行内容${same ? '一致' : '有差异'}（已排除版本号、会话指纹、开发通道身份和维护资料）`)
   if (!same && !args.includes('--stat')) unifiedDiff(a.comparable, b.comparable)
   if (!same && args.includes('--exit-code')) process.exitCode = 1
 }

@@ -8,8 +8,9 @@ import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { localLinks } from '../scripts/doc-links.mjs'
-import { profileLoader } from './profile.mjs'
-import { localeFiles, readRuntime, versionTag } from '../scripts/runtime.mjs'
+import { mount, profileLoader } from './profile.mjs'
+import { localeFiles, readRuntime, unbuilt, versionTag } from '../scripts/runtime.mjs'
+import { readArchive } from '../scripts/artifacts.mjs'
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
 const stable = '@lijcoder/dsh-team-agent-preset'
@@ -35,7 +36,9 @@ function fixture(t, withTags = false) {
   })
   const cwd = join(dir, 'profiles', '预设 开发')
   if (withTags) git('clone', '--quiet', '--local', '--no-hardlinks', '--no-checkout', root, cwd)
-  for (const file of ['scripts/pack.mjs', 'scripts/runtime.mjs', ...inputs]) cpSync(join(root, file), join(cwd, file))
+  for (const file of ['scripts/pack.mjs', 'scripts/runtime.mjs', 'scripts/artifacts.mjs', 'scripts/session-version.mjs', ...inputs]) {
+    cpSync(join(root, file), join(cwd, file))
+  }
   return cwd
 }
 
@@ -155,7 +158,9 @@ test('uncommitted runtime edits produce immutable snapshots; documentation and s
   assert.equal(versions.size, 6)
   assert.deepEqual(readFileSync(first.archive), saved)
   const dir = unpack(cwd, first)
-  assert.equal(read(join(dir, prompt)), read(join(root, prompt)))
+  const checked = readArchive(first.archive, 'dev')
+  assert.equal(read(join(dir, prompt)), read(join(root, prompt)).replace(unbuilt, checked.fingerprint))
+  assert.equal(checked.comparable[prompt], read(join(root, prompt)).slice(unbuilt.length + 2))
   assert.equal(read(join(dir, protocol)), read(join(root, protocol)))
   assert.equal(read(join(dir, patch)).replaceAll(`${stable}-dev/`, `${stable}/`)
     .replace('preset-team-dev', 'preset-team').replace('id: team-dev', 'id: team')
@@ -179,6 +184,12 @@ test('invalid inputs, ambiguous identity and broken self-references fail closed'
     run(cwd, ['dev'], /插件自引用/)
   }
   writeFileSync(path, text)
+  const template = read(join(cwd, prompt))
+  writeFileSync(join(cwd, prompt), template.slice(unbuilt.length + 2))
+  run(cwd, ['dev'], /版本指纹占位行/)
+  writeFileSync(join(cwd, prompt), template + unbuilt)
+  run(cwd, ['dev'], /版本指纹必须唯一/)
+  writeFileSync(join(cwd, prompt), template)
   writeFileSync(join(cwd, policy), 'export const broken =')
   run(cwd, ['dev'], /SyntaxError/)
 })
@@ -193,6 +204,22 @@ test('a damaged snapshot is never silently replaced', t => {
   assert.equal(read(record), original)
 })
 
+test('snapshot reuse reads the embedded mark even when the sidecar integrity agrees', t => {
+  const cwd = fixture(t)
+  const built = run(cwd, ['dev'])
+  const dir = unpack(cwd, built)
+  // Simulate an older generator that forgot to fill the slot, but correctly hashed its tarball.
+  writeFileSync(join(dir, prompt), read(join(cwd, prompt)))
+  const [raw] = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--offline', '--json'], { cwd: dir, encoding: 'utf8' }))
+  const bytes = readFileSync(join(dir, raw.filename))
+  writeFileSync(built.archive, bytes)
+  const record = JSON.stringify({ ...built.info, integrity: raw.integrity })
+  writeFileSync(built.record, record)
+  run(cwd, ['dev'], /未生成的版本指纹/)
+  assert.deepEqual(readFileSync(built.archive), bytes)
+  assert.equal(read(built.record), record)
+})
+
 test('a release contains the exact tagged files, ignoring the worktree and rejecting conflicting provenance', {
   skip: !hasTag && `requires local ${tag}`,
 }, t => {
@@ -205,6 +232,7 @@ test('a release contains the exact tagged files, ignoring the worktree and rejec
   assert.equal(release.info.gitCommit, git('rev-parse', `${tag}^{commit}`).trim())
   const dir = unpack(cwd, release)
   for (const file of historicalInputs) assert.equal(read(join(dir, file)), git('cat-file', 'blob', `${tag}:${file}`))
+  assert.equal(readArchive(release.archive, 'release').fingerprint, undefined)
   assert.match(run(cwd, ['release', tag]).output, /复用/)
   writeFileSync(release.record, JSON.stringify({ ...release.info, gitCommit: 'wrong' }))
   run(cwd, ['release', tag], /gitCommit 不匹配/)
@@ -234,6 +262,93 @@ test('when DSH is available the builder rejects invalid overlay syntax before wr
   run(cwd, ['dev'], /协调者白名单无效/)
   writeFileSync(join(cwd, patch), read(join(root, patch)).replace('tool:pty-panel', 'tools:sdk'))
   run(cwd, ['dev'], /工具提示段名单无效/)
+})
+
+// Build a tagged fixture in a disposable repository. No user refs or installed profile are involved.
+function taggedFixture(t) {
+  const cwd = fixture(t)
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
+  env.GIT_CONFIG_NOSYSTEM = '1'
+  env.GIT_CONFIG_GLOBAL = join(cwd, 'empty-git-config')
+  const local = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args],
+    { cwd, env, encoding: 'utf8' }).trim()
+  const path = join(cwd, 'package.json')
+  const version = 'v1.2.3-fixture.1'
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(read(path)), version }))
+  local('init', '--quiet')
+  local('add', '--', ...inputs)
+  const commit = local('commit-tree', local('write-tree'), '-m', 'Test input')
+  local('update-ref', `refs/tags/${version}`, commit)
+  return { cwd, version }
+}
+
+test('both channels record the actual installed fingerprint in DSH; session history distinguishes same-runtime builds', {
+  skip: !process.env.DSH_INSTALL_DIR && 'set DSH_INSTALL_DIR to exercise system/message',
+}, async t => {
+  const { cwd, version } = taggedFixture(t)
+  const release = run(cwd, ['release', version])
+  const dev = run(cwd, ['dev'])
+  assert.equal(release.info.contentHash, dev.info.contentHash)
+  const card = join(cwd, 'locale/zh.json')
+  writeFileSync(card, read(card).replace('团队模式', '团队试用'))
+  const next = run(cwd, ['dev'])
+  assert.notEqual(dev.info.contentHash, next.info.contentHash)
+  const cli = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+  const load = spec => import(pathToFileURL(cli.resolve(`@deepseek-ai/${spec}`)).href)
+  const { Context } = await load('cordis')
+  const { Session } = await load('dsh-session-store')
+  const { loadOverlayPatches } = await load('dsh-app-boot')
+  const { interpolate } = await load('cordis-plugin-loader')
+  const persona = await load('dsh-persona')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  for (const key of ['session-data-persisted', 'session-projection', 'system-prompt']) {
+    await mount(ctx, (await load(`dsh-${key}`)).default)
+  }
+  const profile = join(dirname(cwd), 'isolated')
+  const baseUrl = pathToFileURL(join(profile, 'cordis.yml')).href
+  for (const [id, builds] of [['team', [release]], ['team-dev', [dev, next]]]) {
+    const session = Session.fromData(await ctx.sessionData.create(id, { agentPreset: id }), { mode: 'create' })
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    const expected = []
+    for (const build of builds) {
+      const { info } = build
+      const packed = readArchive(build.archive, info.channel)
+      assert.equal(packed.runtimeHash, release.info.runtimeHash)
+      const mark = `[Team Preset] preset=${id} version=${info.version} channel=${info.channel}` +
+        ` build=${info.contentHash.slice(0, 12)} runtime=${info.runtimeHash.slice(0, 12)} workerProtocol=${packed.workerVersion}`
+      assert.equal(packed.fingerprint, mark)
+      const dir = unpack(profile, build)
+      const [{ insert: [row] }] = loadOverlayPatches('dsh', join(dir, patch))
+      const config = row.config.plugins.find(p => p.id === 'persona').config
+      const { prefix } = interpolate({ baseUrl }, config)
+      assert.ok(prefix.startsWith(mark + '\n\n'))
+      assert.equal(read(join(dir, protocol)), read(join(root, protocol)))
+      await mount(ctx, persona, { prefix })
+      const assembly = await ctx.systemPrompt.assemble({ session })
+      const updates = assembly.systemUpdates(false)
+      assert.equal(updates.length, 1)
+      const [{ message, intent }] = updates
+      const { seq } = session.append('system/message', { turn: 1, step: 1, message }, intent)
+      expected.push(`#${seq} ${mark} · 与本地归档一致`)
+      assert.deepEqual((await ctx.systemPrompt.assemble({ session })).systemUpdates(false), [])
+    }
+    const input = [{ type: 'session', ...session.header }, ...session.snapshotEvents()].map(e => JSON.stringify(e)).join('\n')
+    const output = execFileSync(process.execPath, ['scripts/session-version.mjs', '-'], { cwd, input, encoding: 'utf8' })
+    assert.deepEqual(output.trim().split('\n'), expected)
+  }
+})
+
+test('a packaged mark cannot hide a changed prompt, build, channel or protocol', t => {
+  const cwd = fixture(t)
+  const dev = run(cwd, ['dev'])
+  const dir = unpack(cwd, dev)
+  const original = read(join(dir, prompt))
+  for (const changed of [original + '修改正文', original.replace('build=', 'build=0'),
+    original.replace('channel=dev', 'channel=release'), original.replace('workerProtocol=v', 'workerProtocol=v9')]) {
+    assert.throws(() => readRuntime(file => file === prompt ? changed : read(join(dir, file))), /指纹与内容不符/)
+  }
 })
 
 test('DSH loads both packages together with separate personas and installed Worker protocols', {

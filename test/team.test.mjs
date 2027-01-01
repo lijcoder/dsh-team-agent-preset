@@ -77,6 +77,7 @@ test('the packed bundle exposes 团队模式 as team with an installed Coordinat
   for (const row of config.plugins) await check(row)
   const prompt = plugins.get('persona').config.prefix
   const template = readFileSync('prompts/team.prompt.md', 'utf8')
+  assert.ok(prompt.startsWith('[Team Preset] channel=source\n\n'), 'npm pack alone has no verified build identity')
   const [before, after, ...extra] = template.split('__WORKER_PROTOCOL_PATH__')
   assert.ok(before && after && !extra.length, 'one protocol reference in the coordinator template')
   const reference = prompt.slice(before.length, -after.length)
